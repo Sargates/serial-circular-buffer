@@ -1,5 +1,5 @@
 This library was built for 32-bit systems--I wrote this for a microcontroller
---but it also works for 64-bit systems (all tests and examples pass).
+to do IPC over shared-memory--but it also works for 64-bit systems.
 
 ### Usage
 See `examples/` for an example using this.

@@ -3,6 +3,9 @@ name = "scb"
 description = "A fixed-size, no_std, serial circular buffer"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0"
+keywords = [ "circular", "ring", "buffer", "no_std", "embedded" ]
+categories = [ "no-std", "embedded" ]
 
 [dependencies]
 
