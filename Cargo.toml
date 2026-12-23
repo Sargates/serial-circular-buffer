@@ -1,6 +1,13 @@
 [package]
-name = "circular-write"
+name = "scb"
+description = "Serial Circular Buffer"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+[dev-dependencies]
+rand = { version = "0.10.5", features = ["chacha"] }
+
+[features]
+default = []

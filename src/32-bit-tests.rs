@@ -1,0 +1,330 @@
+use core::sync::atomic;
+
+use crate::*;
+
+impl<'d, T> CircularBuffer<'d, T>
+where
+    T: CircularBufferMode
+{
+    pub fn set_heads(&self, rd_idx: usize, wr_idx: usize) {
+        self.header.rd_idx.store(rd_idx, atomic::Ordering::Release);
+        self.header.wr_idx.store(wr_idx, atomic::Ordering::Release);
+    }
+}
+impl<'d, WriteOnly> CircularBuffer<'d, WriteOnly> {
+    pub fn dump(&self) -> &[u8] { self.inner }
+}
+
+#[repr(align(4))]
+struct Alignment<const N: usize>([u8; N]);
+
+// compile-time, target-aware function to add necessary padding to an array
+fn pad<const N: usize, const M: usize>(dst: [u8; N]) -> Alignment<M> {
+    // data layout is `2*sizeof(usize)` for rd_idx and wr_idx,
+    // and dropping the last byte in the array
+    const PTR_PAD: usize = 2*core::mem::size_of::<usize>();
+    const { assert!(M == N + PTR_PAD + 1) };
+    let mut aligned = Alignment([0u8; M]);
+    aligned.0[PTR_PAD..M-1].copy_from_slice(&dst);
+    aligned
+}
+fn make_writeable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, WriteOnly> {
+    CircularBuffer::<WriteOnly>::new(input).unwrap()
+}
+
+fn make_readable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadOnly> {
+    CircularBuffer::<ReadOnly>::new(input).unwrap()
+}
+fn make_readwrite<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadWrite> {
+    CircularBuffer::<ReadWrite>::new(input).unwrap()
+}
+
+// ************************ Write-Only Tests ************************
+#[test]
+fn write_once() {
+    let src = [32; 6];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let (bytes_written, _) = buffer.write(&src).into();
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    assert_eq!(bytes_written, 6);
+}
+#[test]
+fn write_twice() {
+    let src1 = [32; 6];
+    let src2 = [16; 7];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+    let (bytes_written1, _) = buffer.write(&src1).into();
+    let (bytes_written2, _) = buffer.write(&src2).into();
+
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 16, 16, 16, 16, 16, 16, 16, 13, 14, 15]);
+    assert_eq!(bytes_written1, 6);
+    assert_eq!(bytes_written2, 7);
+}
+#[test]
+fn write_overflow() {
+    let src1 = [32; 11];
+    let src2 = [16; 7];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+    let (bytes_written1, _) = buffer.write(&src1).into();
+    let (bytes_written2, _) = buffer.write(&src2).into();
+
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 16, 16, 16, 16, 15] as [u8; 16]);
+    assert_eq!(bytes_written1, 11);
+    assert_eq!(bytes_written2, 4);
+}
+#[test]
+fn write_maximum() {
+    let src = [32u8; 15];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+    let (bytes_written, _) = buffer.write(&src).into();
+
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 15);
+}
+#[test]
+fn write_maximum_with_overlap() {
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let small = [16; 6];
+    let (bytes_written, _) = buffer.write(&small).into();
+    let post = buffer.dump();
+    assert_eq!(post, [16, 16, 16, 16, 16, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 6);
+
+    let big   = [32; 15];
+    let (bytes_written, _) = buffer.write(&big).into();
+    let post = buffer.dump();
+    assert_eq!(post, [16, 16, 16, 16, 16, 16, 32, 32, 32, 32, 32, 32, 32, 32, 32, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 9);
+}
+#[test]
+fn write_maximum_minimum_offset() {
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let small = [16; 1];
+    let (bytes_written, _) = buffer.write(&small).into();
+    let post = buffer.dump();
+    assert_eq!(post, [16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 1);
+
+    let big   = [32; 15];
+    let (bytes_written, _) = buffer.write(&big).into();
+    let post = buffer.dump();
+    assert_eq!(post, [16, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 14);
+}
+#[test]
+fn write_src_too_big_to_fit() {
+    let src = [32; 24];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let (bytes_written, _) = buffer.write(&src).into();
+    let post = buffer.dump();
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 15);
+}
+#[test]
+fn write_src_too_big_to_fit_with_unread_with_unread() {
+    let small = [16; 6];
+    let very_big = [32; 24];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let (bytes_written, _) = buffer.write(&small).into();
+    let post = buffer.dump();
+    assert_eq!(post, [16, 16, 16, 16, 16, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 6);
+
+    buffer.set_heads(6, 6);
+
+    let (bytes_written, _) = buffer.write(&very_big).into();
+    let post = buffer.dump();
+    assert_eq!(post, [32, 32, 32, 32, 32, 16, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
+    assert_eq!(bytes_written, 15);
+}
+#[test]
+fn write_too_full() {
+    let src = [32; 16];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    let (bytes_written, _) = buffer.write(&src).into();
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 15] as [u8; 16]);
+    assert_eq!(bytes_written, 15);
+
+
+    let (bytes_written, _) = buffer.write(&src).into();
+
+    assert_eq!(bytes_written, 0);
+}
+#[test]
+fn write_too_full_with_offset() {
+    let src = [32; 16];
+    let mut dst = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_writeable(&mut dst.0);
+
+    buffer.set_heads(6, 6);
+
+    let (bytes_written, _) = buffer.write(&src).into();
+    let post = buffer.dump();
+
+    assert_eq!(post, [32, 32, 32, 32, 32, 5, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
+    assert_eq!(bytes_written, 15);
+
+    let (bytes_written, _) = buffer.write(&src).into();
+
+    assert_eq!(bytes_written, 0);
+}
+
+// ************************** Read-Only Tests **************************
+#[test]
+fn read_basic() {
+    let mut dst = [0; 6];
+    let mut src = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readable(&mut src.0);
+
+    buffer.set_heads(0, 6);
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+
+    assert_eq!(dst, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(bytes_read, 6);
+}
+#[test]
+fn read_zero_bytes() {
+    let mut dst = [32; 1];
+    let mut src = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readable(&mut src.0);
+
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+
+    assert_eq!(dst, [32]);
+    assert_eq!(bytes_read, 0);
+}
+#[test]
+fn read_twice() {
+    let mut dst = [0; 6];
+    let mut src = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readable(&mut src.0);
+
+    buffer.set_heads(0, 6);
+    let (bytes_read1, _) = buffer.read(&mut dst).into();
+    assert_eq!(dst, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(bytes_read1, 6);
+
+    let mut dst = [0; 7];
+    buffer.set_heads(6, 13);
+    let (bytes_read2, _) = buffer.read(&mut dst).into();
+
+    assert_eq!(dst, [6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(bytes_read2, 7);
+}
+#[test]
+fn read_wait_i_made_the_buffer_too_small() {
+    let mut dst = [0; 512];
+
+    let mut src = pad::<1024, 1033>([16; 1024]);
+    let mut buffer = make_readable(&mut src.0);
+
+    buffer.set_heads(0, 624);
+    
+    let (bytes_read, need_read_again) = buffer.read(&mut dst).into();
+
+    assert!(bytes_read == dst.len()); // "shit, the buffer's too small"
+    assert!(need_read_again);
+    assert_eq!(dst, [16; 512]);
+
+    let _old_block = dst;
+    let mut dst = [0; 512];
+
+    let (bytes_read, need_read_again) = buffer.read(&mut dst).into();
+
+    assert_eq!(bytes_read, 112);
+    assert!(!need_read_again);
+    assert_eq!(dst[..bytes_read], [16; 112]);
+}
+#[test]
+fn read_buffer_way_too_big() {
+    let mut dst = [0; 1024];
+    let mut src = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readable(&mut src.0);
+
+    buffer.set_heads(0, 15);
+
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+
+    assert_eq!(bytes_read, 15);
+    assert_eq!(dst[..15], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    assert_eq!(dst[15..], [0; 1024-15]);
+}
+
+#[test]
+fn read_no_new_data() {
+    let mut dst = [0; 16];
+    let mut internal = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readwrite(&mut internal.0);
+
+    let garbage = [16, 16, 16, 16];
+    let (bytes_written, _) = buffer.write(&garbage).into();
+
+    assert_eq!(bytes_written, 4);
+
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+    assert_eq!(bytes_read, 4);
+    assert_eq!(dst[..bytes_read], garbage);
+
+    let (bytes_written, _) = buffer.read(&mut dst).into();
+
+    assert_eq!(bytes_written, 0);
+}
+
+// ************************ Mixed-Operation Tests ************************
+
+#[test]
+fn read_after_write() {
+    let mut dst = [0; 16];
+    let mut internal = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readwrite(&mut internal.0);
+
+    let garbage = [16, 16, 16, 16];
+    let (bytes_written, _) = buffer.write(&garbage).into();
+
+    assert_eq!(bytes_written, garbage.len());
+
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+    assert_eq!(bytes_read, bytes_written);
+    assert_eq!(dst[..bytes_read], garbage[..bytes_written]);
+}
+
+#[test]
+fn read_after_write_too_large() {
+    let mut dst = [0; 16];
+    let mut internal = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut buffer = make_readwrite(&mut internal.0);
+
+    let garbage = [16; 32];
+    let (bytes_written, _) = buffer.write(&garbage).into();
+
+    assert_eq!(bytes_written, 15);
+
+    let (bytes_read, _) = buffer.read(&mut dst).into();
+    assert_eq!(bytes_read, bytes_written);
+    assert_eq!(dst[..bytes_read], garbage[..bytes_written]);
+}

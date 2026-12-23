@@ -9,27 +9,28 @@ use crate::return_codes::*;
 pub(crate) fn prev(i: usize, len: usize) -> usize {
     i.wrapping_add(usize::MAX).min(len-1)
 }
+// not used right now (maybe ever)
+#[allow(unused)]
 /// Calculate the next index in the circular buffer
 pub(crate) fn next(i: usize, len: usize) -> usize {
     i.wrapping_sub(usize::MAX).rem_euclid(len) // modulo
 }
 
+// ******************* Circular Buffer *******************
+
 /// Used to represent a read-only circular buffer.
 ///
 /// "Read-only" refers exclusively to the data buffer.
-#[allow(unused)]
 pub struct ReadOnly;
 
 /// Used to represent a write-only circular buffer.
 ///
 /// "Write-only" refers exclusively to the data buffer.
-#[allow(unused)]
 pub struct WriteOnly;
 
 /// Use to represent a readable and writable circular buffer.
 ///
 /// Not implemented (for now)
-#[allow(unused)]
 pub struct ReadWrite;
 
 #[allow(unused)]
@@ -47,6 +48,9 @@ pub(crate) struct CircBufferHeader<'d> {
 impl<'d> CircBufferHeader<'d> {
     /// Zeros the atomic values and constructs a header struct
     pub(crate) fn init(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self {
+        // For `CircularBuffer<ReadWrite>::split`, destroying and then
+        // re-constructing dedicated `ReadOnly` and `WriteOnly` should
+        // be fine since these are atomic writes.
         rd_idx.store(0, atomic::Ordering::Release);
         wr_idx.store(0, atomic::Ordering::Release);
         Self { rd_idx, wr_idx }
@@ -72,34 +76,42 @@ impl<'d, T> CircularBuffer<'d, T>
 where
     T: CircularBufferMode
 {
-    /// Create a new `CircularBuffer` over a region of memory represented by a slice.
+    /// Create a new `CircularBuffer` over a region
+    /// of memory represented by a slice.
+    ///
+    /// # Requirements
+    ///
+    /// Requires that the alignment of `inner` matches
+    /// the alignment of a `usize` pointer, `*mut usize`.
+    /// - 4-byte alignment on 32-bit
+    /// - 8-byte alignment on 64-bit
     ///
     /// # Safety
     ///
-    /// Requires sole ownership over the region represented by the slice.
-    /// This requirement ***is not*** statically enforced by the type system.
+    /// Requires sole ownership over the region represented
+    /// by the slice.
     pub fn new(inner: &'d mut [u8]) -> Result<CircularBuffer<'d, T>, BufferCreateError> {
         // split the raw shared-memory buffer and divy up the header fields and in-use memory
         unsafe fn split<'d>(raw: &'d mut [u8]) -> Result<(CircBufferHeader<'d>, &'d mut [u8]), BufferCreateError> { 
-            if raw.len() < 8 {
+            if raw.len() < 2*core::mem::size_of::<usize>() {
                 return Err(BufferCreateError::BufferTooSmall);
             }
             // split the region into header fields and buffer
-            let (header, raw) = raw.split_at_mut(8);
-            let (rd_idx, wr_idx) = header.split_at_mut(4);
+            let (header, raw) = raw.split_at_mut(2*core::mem::size_of::<usize>());
+            let (rd_idx, wr_idx) = header.split_at_mut(core::mem::size_of::<usize>());
 
             unsafe fn to_atomic(idx: &mut [u8]) -> &AtomicUsize {
-                if idx.len() != 4 {
+                if idx.len() != core::mem::size_of::<AtomicUsize>() {
                     panic!("during creation of the AtomicUsize, supplied non 4-byte slice");
                 }
                 let ptr = &mut idx[0] as *mut u8 as *mut usize;
-                // compiler throws a fucking fit about this line not being in
-                // an unsafe block, even though it's in a double-nested unsafe
-                // function!
+                // compiler throws a fit about this line not
+                // being in an unsafe block, even though it's
+                // in a double-nested unsafe function!
                 unsafe { AtomicUsize::from_ptr(&mut *ptr) }
             }
 
-            // this shit too!!! 
+            // here too!!! 
             let header = unsafe {
                 CircBufferHeader::init(to_atomic(rd_idx), to_atomic(wr_idx))
             };
@@ -113,6 +125,20 @@ where
         let (header, inner) = unsafe { split(inner) }?;
 
         Ok(Self { header, inner, _mode: PhantomData })
+    }
+    pub fn destroy(self) -> &'d mut [u8] {
+        // we reconstruct the original slice provided to the constructor
+        // we know that the memory layout is
+        //
+        // 2*sizeof(usize)  |  inner.len()  |  1 byte
+        //
+        // so we can unsafely reconstruct that
+        unsafe {
+            //* this assumes `rd_idx` is the first element
+            let start = self.inner.as_mut_ptr().sub(2*core::mem::size_of::<usize>());
+            let len = 2*core::mem::size_of::<usize>() + self.inner.len() + 1;
+            core::slice::from_raw_parts_mut(start, len)
+        }
     }
 }
 
@@ -140,53 +166,6 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         let src_len = src.len();
         let dst_len = tx.len();
 
-        // There's no way to differentiate between reading 0 bytes and reading
-        // N bytes (where N is `rx.len()`) because `rd_idx` and `wr_idx` would
-        // both be equal, so we define this limit is use it where necessary in
-        // the math
-        // let max_writable_idx = dst_len.saturating_sub(1);
-
-        // println!("{wr_idx:?}");
-        // println!("{src_len:?}");
-        // println!("{dst_len:?}");
-
-        // This method is kind of shit.
-        // I wish I understood whatever kind math this is enough to be
-        // able to work through this mathematically.
-        
-        // Three cases:
-        // - src is bigger than dst
-        //     fill `dst`, wrap, fill remainder, send `bytes_written` as `dst_len`
-        // - src is smaller than dst and we don't wrap
-        //     fill `dst` on range `[wr_idx, wr_idx+src_len)`
-        // - src is smaller than dst, but we wrap
-        //     fill `dst[wr_idx..]`, wrap, and fill the leftover `dst`
-        // let bytes_until_wrap = dst_len-wr_idx;
-        // let (bytes_written, new_wr_idx) = {
-        //     if max_writable_idx < src_len { // case 1
-        //         println!("case 1");
-        //         // neato math to calculate previous index
-        //         let new_wr_idx = prev(wr_idx, dst_len-1);
-        //         if wr_idx != 0 {
-        //             tx[wr_idx..].copy_from_slice(&src[..bytes_until_wrap]);
-        //             tx[..new_wr_idx].copy_from_slice(&src[bytes_until_wrap..max_writable_idx]);
-        //         } else {
-        //             tx[..new_wr_idx].copy_from_slice(&src[..max_writable_idx]);
-        //         }
-        //         (max_writable_idx, new_wr_idx)
-        //     } else if bytes_until_wrap >= src_len { // case 2
-        //         println!("case 2");
-        //         tx[wr_idx..wr_idx+src_len].copy_from_slice(src);
-        //         (src_len, wr_idx+src_len)
-        //     } else  { // case 3: bytes_until_wrap < src_len
-        //         println!("case 3");
-        //         tx[wr_idx..].copy_from_slice(&src[..bytes_until_wrap]);
-        //         let the_rest = src_len-bytes_until_wrap;
-        //         tx[..the_rest].copy_from_slice(&src[src_len-the_rest..]);
-        //         (src_len, the_rest)
-        //     }
-        // };
-        
         // the number of unread bytes in the buffer
         let unread_data_count = if wr_idx >= rd_idx
              { wr_idx - rd_idx }
@@ -211,34 +190,10 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         };
         // now we just need to write to the buffer
 
-
-        // // we calculate the "new" write head (after this operation) by assuming
-        // // that there's no clamping due to `rd_idx`, then applying the clamp
-        // // afterwards
-        // let new_wr_idx = (wr_idx + maximum_bytes_writable) % dst_len;
-
-        // clamp the `new_wr_idx` to prevent overwriting unread data
-        // let new_wr_idx = if
-        // ((wr_idx >= rd_idx) && (new_wr_idx < wr_idx) && (rd_idx <= new_wr_idx)) ||
-        // ((wr_idx < rd_idx) && (rd_idx <= new_wr_idx))
-        //
-        //          { prev(rd_idx, dst_len) }
-        //     else { new_wr_idx }
-        // ;
-        println!("rd_idx = {rd_idx:?}");
-        println!("wr_idx = {wr_idx:?}");
-        println!("src_len = {src_len:?}");
-        println!("dst_len = {dst_len:?}");
-
-
         let n_bytes_written: usize = 
             if wr_idx <= new_wr_idx { new_wr_idx - wr_idx }
             else                    { dst_len + new_wr_idx - wr_idx }
         ;
-
-        println!("unread_data_count = {unread_data_count:?}");
-        println!("n_bytes_written = {n_bytes_written:?}");
-        println!("new_wr_idx = {new_wr_idx:?}");
 
         // perform the copy
         if new_wr_idx < wr_idx {
@@ -249,16 +204,8 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
             tx[wr_idx..new_wr_idx].copy_from_slice(&src[..n_bytes_written]);
         }
 
-        // I don't even want to think about race conditions and overwriting unread data.
-        // For IPC: Maybe you could reserve a secondary channel and 4-bytes in the tx buffer to act
-        // as an ACK number--something similar to TCP? I don't know. I pray that it won't matter
-        // TODO: there needs to be something that reads rd_idx and makes sure `wr_idx` doesn't wrap
-        //       over it. that is, in a buffer of 512 bytes, writing 256 bytes, then writing 320
-        //       bytes will overwrite the first 64 bytes, regardless of whether they're unread
-        //* solution! we don't write to `rd_idx` on the TX side! (mindblowing, I know!)
-        // self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
         self.header.wr_idx.store(new_wr_idx, atomic::Ordering::Release);
-        // return bytes_written;
+
         if new_wr_idx == prev(rd_idx, dst_len)
              { WriteStatus::BufferFull(n_bytes_written) }
         else { WriteStatus::Success(n_bytes_written) }
@@ -338,6 +285,118 @@ impl<'d> CircularBuffer<'d, ReadWrite> {
     // be fine--I think this implementation is thread-safe--but I'm not making
     // any guarantees.
     pub fn split(self) -> (CircularBuffer<'d, ReadOnly>, CircularBuffer<'d, WriteOnly>) {
-        todo!()
+        let inner: &mut [u8] = self.destroy();
+
+        let len = inner.len();
+
+        // it's probably possible to just do reference shenanigans to duplicate
+        // `self` (and the underlying references within it) then call `transmute`
+        // similar to how `read`/`write` does it. whatever
+        let (tx, rx) = unsafe {
+            (
+                core::slice::from_raw_parts_mut(core::ptr::from_mut(&mut inner[0]), len),
+                core::slice::from_raw_parts_mut(core::ptr::from_mut(&mut inner[0]), len)
+            )
+        };
+
+        // safe to unwrap here. if `self` exists, then we know
+        // that creation succeeded once, so re-instantiating
+        // this will still work
+        (
+            CircularBuffer::<ReadOnly>::new(rx).unwrap(),
+            CircularBuffer::<WriteOnly>::new(tx).unwrap()
+        )
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_prev_idx() {
+        let array_len = 1024;
+        let inputs = [0, 256, 512, 1023];
+        let outputs = inputs.map(|i| super::prev(i, array_len));
+        assert_eq!(outputs, [1023, 255, 511, 1022]);
+    }
+    #[test]
+    fn test_next_idx() {
+        let array_len = 1024;
+        let inputs = [0, 256, 512, 1023];
+        let outputs = inputs.map(|i| super::next(i, array_len));
+        assert_eq!(outputs, [1, 257, 513, 0]);
+    }
+
+    #[test]
+    fn read_write_split() {
+        let mut data = [0; 64];
+        const MESSAGE: [u8; 4] = [42, 127, 50, 255];
+
+        let buffer = CircularBuffer::<ReadWrite>::new(&mut data).unwrap();
+
+        let (mut rx, mut tx) = buffer.split();
+
+        let (bytes_written, _) = tx.write(&MESSAGE).into();
+        assert_eq!(4usize, bytes_written);
+
+        let mut receiver = [0; 8];
+        let (bytes_read, _) = rx.read(&mut receiver).into();
+        assert_eq!(4usize, bytes_read);
+        assert_eq!(receiver[..bytes_read], MESSAGE);
+    }
+
+    #[test]
+    fn destroy_equivalence() {
+        fn test<T>() where T: CircularBufferMode {
+            let mut data = [0; 64];
+            let start_len = data.len();
+
+            let buffer = CircularBuffer::<T>::new(&mut data).unwrap();
+            let len = buffer.destroy().len();
+            assert_eq!(start_len, len);
+        }
+        test::<ReadOnly>();
+        test::<WriteOnly>();
+        test::<ReadWrite>();
+    }
+    #[test]
+    fn destroy_address_equivalence() {
+        fn test<T>() where T: CircularBufferMode {
+            let mut data = [0; 64];
+            let orig = data.as_mut_ptr();
+            let buffer = CircularBuffer::<T>::new(&mut data).unwrap();
+            let ptr = buffer.destroy().as_mut_ptr();
+            assert_eq!(orig, ptr);
+        } 
+        
+        test::<ReadOnly>();
+        test::<WriteOnly>();
+        test::<ReadWrite>();
+    }
+    #[test]
+    fn destroy_after_split() {
+        // read-write buffer
+        let mut data = [0u8; 64];
+        for i in 0..64 { data[i] = i as u8; }
+
+        // simulate the process of zeroing the first `2*sizeof(usize)`
+        let mut matching = data.clone();
+        matching[0..2*core::mem::size_of::<usize>()].fill(0);
+
+
+
+        let buffer = CircularBuffer::<ReadWrite>::new(&mut data).unwrap();
+        let (rx, tx) = buffer.split();
+
+        let tx = tx.destroy();
+        let rx = rx.destroy();
+        let tx_len = tx.len();
+        let rx_len = rx.len();
+        assert_eq!(tx_len, matching.len());
+        assert_eq!(rx_len, matching.len());
+
+        assert_eq!(tx, matching);
+        assert_eq!(rx, matching);
     }
 }

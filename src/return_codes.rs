@@ -1,8 +1,3 @@
-use core::marker::PhantomData;
-use core::sync::atomic;
-use core::sync::atomic::AtomicUsize;
-
-
 /// An error denoting why creationg failed
 #[derive(Debug)]
 pub enum BufferCreateError {
