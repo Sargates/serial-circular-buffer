@@ -1,6 +1,6 @@
 [package]
 name = "scb"
-description = "Serial Circular Buffer"
+description = "A fixed-size, no_std, serial circular buffer"
 version = "0.1.0"
 edition = "2024"
 

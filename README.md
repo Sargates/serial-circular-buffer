@@ -1,5 +1,5 @@
-This implementation is intended for 32-bit systems--I wrote this for a
-microcontroller--but it also works for 64-bit systems (all tests pass).
+This library was built for 32-bit systems--I wrote this for a microcontroller
+--but it also works for 64-bit systems (all tests and examples pass).
 
 ### Usage
 See `examples/` for an example using this.
@@ -24,5 +24,9 @@ RUSTFLAGS=-Awarnings cargo test --target i686-unknown-linux-gnu
 ```
 ```bash
 # 64-bit
-RUSTFLAGS=-Awarnings cargo test --target i686-unknown-linux-gnu
+RUSTFLAGS=-Awarnings cargo test --target x86_64-unknown-linux-gnu
 ```
+
+### Issues
+Only if you are human: Feel free to open an issue if you actually end up using
+this. I will do my best to answer any questions.

@@ -1,9 +1,16 @@
+/// An example to showcase actively reading from an writing to the buffer.
+/// This example uses `ReadWrite` because it's (likely) running on a host,
+/// if you're running this on embedded over shared-memory, you'd do a
+/// `ReadOnly` on one end and `WriteOnly` and it *should* work the same way.
+///
+/// Side note:
+/// This example worked perfectly on the very first try. Shout out unit tests
+
 use rand::rngs::ChaCha12Rng;
 use rand::{SeedableRng, Rng};
 
 use scb::*;
 
-// This example worked on the very first try. Shout out unit tests
 
 fn random_array<const N: usize>() -> [u8; N] {
     let mut rng = ChaCha12Rng::from_seed([42; 32]);

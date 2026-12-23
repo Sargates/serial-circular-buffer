@@ -9,31 +9,26 @@ use crate::return_codes::*;
 pub(crate) fn prev(i: usize, len: usize) -> usize {
     i.wrapping_add(usize::MAX).min(len-1)
 }
-// not used right now (maybe ever)
 #[allow(unused)]
 /// Calculate the next index in the circular buffer
 pub(crate) fn next(i: usize, len: usize) -> usize {
+    // not used right now (maybe ever)
     i.wrapping_sub(usize::MAX).rem_euclid(len) // modulo
 }
 
 // ******************* Circular Buffer *******************
-
 /// Used to represent a read-only circular buffer.
 ///
-/// "Read-only" refers exclusively to the data buffer.
+/// Note: "Read-only" refers exclusively to the data buffer;
+/// mutable access is still needed to perform reads.
 pub struct ReadOnly;
 
 /// Used to represent a write-only circular buffer.
-///
-/// "Write-only" refers exclusively to the data buffer.
 pub struct WriteOnly;
 
 /// Use to represent a readable and writable circular buffer.
-///
-/// Not implemented (for now)
 pub struct ReadWrite;
 
-#[allow(unused)]
 pub trait CircularBufferMode {}
 impl CircularBufferMode for ReadOnly {}
 impl CircularBufferMode for WriteOnly {}
@@ -46,7 +41,7 @@ pub(crate) struct CircBufferHeader<'d> {
 }
 
 impl<'d> CircBufferHeader<'d> {
-    /// Zeros the atomic values and constructs a header struct
+    /// Zeros the atomic values and builds a header struct
     pub(crate) fn init(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self {
         // For `CircularBuffer<ReadWrite>::split`, destroying and then
         // re-constructing dedicated `ReadOnly` and `WriteOnly` should
@@ -134,7 +129,6 @@ where
         //
         // so we can unsafely reconstruct that
         unsafe {
-            //* this assumes `rd_idx` is the first element
             let start = self.inner.as_mut_ptr().sub(2*core::mem::size_of::<usize>());
             let len = 2*core::mem::size_of::<usize>() + self.inner.len() + 1;
             core::slice::from_raw_parts_mut(start, len)
@@ -181,11 +175,10 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         // the most that we can fill the buffer is `dst_len`-1
         // so if the data we want to write 
         let new_wr_idx = if src_len + unread_data_count >= dst_len {
-            // writing all of `src` would overwrite
-            // unread data, we need to clamp it
+            // writing all of `src` would overwrite unread
+            // data, we need to clamp it to `rd_idx-1`
             prev(rd_idx, dst_len)
         } else {
-            // no clamp needed, generic wrapping write
             (wr_idx + maximum_bytes_writable) % dst_len
         };
         // now we just need to write to the buffer
@@ -209,6 +202,15 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         if new_wr_idx == prev(rd_idx, dst_len)
              { WriteStatus::BufferFull(n_bytes_written) }
         else { WriteStatus::Success(n_bytes_written) }
+    }
+    /// Reset the circular buffer by marking all data contained within it as garbage.
+    /// 
+    /// Does this by setting the read and write heads equal,
+    /// effectively making the contained data unreadable on
+    /// the other end.
+    pub fn reset(&mut self) {
+        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+        self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
     }
 }
 impl<'d> CircularBuffer<'d, ReadOnly> {
@@ -265,25 +267,28 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
     }
 }
 
-
-// we just transmute to 
 impl<'d> CircularBuffer<'d, ReadWrite> {
+    /// Equivalent to `CircularBuffer<WriteOnly>::write`
     pub fn write(&mut self, src: &[u8]) -> WriteStatus {
         unsafe {
             core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, WriteOnly>>(self)
                 .write(src)
         }
     }
+    /// Equivalent to `CircularBuffer<WriteOnly>::reset`
+    pub fn reset(&mut self) {
+        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+        self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
+    }
+    /// Equivalent to `CircularBuffer<ReadOnly>::read`
     pub fn read(&mut self, dst: &mut [u8]) -> ReadStatus {
         unsafe {
             core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, ReadOnly>>(self)
                 .read(dst)
         }
     }
-    // not implemented yet. you'd need to unsafely duplicate `inner: &mut [u8]`
-    // and pass it to two new instances of Read and Write. Duplicating *should*
-    // be fine--I think this implementation is thread-safe--but I'm not making
-    // any guarantees.
+    /// Split the `ReadWrite` circular buffer into dedicated
+    /// `ReadOnly` and `WriteOnly` circular buffers.
     pub fn split(self) -> (CircularBuffer<'d, ReadOnly>, CircularBuffer<'d, WriteOnly>) {
         let inner: &mut [u8] = self.destroy();
 
