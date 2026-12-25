@@ -183,14 +183,16 @@ fn write_too_full_with_offset() {
 
     buffer.set_heads(6, 6);
 
-    let (bytes_written, _) = buffer.write(&src).into();
+    let (bytes_written, is_full) = buffer.write(&src).into();
     let post = buffer.dump();
 
-    assert_eq!(post, [32, 32, 32, 32, 32, 5, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
+    assert!(is_full);
     assert_eq!(bytes_written, 15);
+    assert_eq!(post, [32, 32, 32, 32, 32, 5, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
 
-    let (bytes_written, _) = buffer.write(&src).into();
+    let (bytes_written, is_full) = buffer.write(&src).into();
 
+    assert!(is_full);
     assert_eq!(bytes_written, 0);
 }
 
@@ -286,8 +288,9 @@ fn read_no_new_data() {
 
     assert_eq!(bytes_written, 4);
 
-    let (bytes_read, _) = buffer.read(&mut dst).into();
+    let (bytes_read, need_more_reads) = buffer.read(&mut dst).into();
     assert_eq!(bytes_read, 4);
+    assert!(!need_more_reads);
     assert_eq!(dst[..bytes_read], garbage);
 
     let (bytes_written, _) = buffer.read(&mut dst).into();
@@ -296,11 +299,10 @@ fn read_no_new_data() {
 }
 
 // ************************ Mixed-Operation Tests ************************
-
 #[test]
 fn read_after_write() {
     let mut dst = [0; 16];
-    let mut internal = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut internal = pad::<16, 25>([0; 16]);
     let mut buffer = make_readwrite(&mut internal.0);
 
     let garbage = [16, 16, 16, 16];
@@ -314,9 +316,26 @@ fn read_after_write() {
 }
 
 #[test]
+fn read_all_after_write() {
+    let mut dst = [0; 15];
+    let mut internal = pad::<16, 25>([0; 16]);
+    let mut buffer = make_readwrite(&mut internal.0);
+
+    let garbage = [16; 16];
+    let (bytes_written, _) = buffer.write(&garbage).into();
+
+    assert_eq!(bytes_written, garbage.len()-1);
+
+    let (bytes_read, need_more_reads) = buffer.read(&mut dst).into();
+    assert_eq!(bytes_read, bytes_written);
+    assert!(!need_more_reads);
+    assert_eq!(dst[..bytes_read], garbage[..bytes_written]);
+}
+
+#[test]
 fn read_after_write_too_large() {
     let mut dst = [0; 16];
-    let mut internal = pad::<16, 25>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut internal = pad::<16, 25>([0; 16]);
     let mut buffer = make_readwrite(&mut internal.0);
 
     let garbage = [16; 32];
@@ -324,7 +343,8 @@ fn read_after_write_too_large() {
 
     assert_eq!(bytes_written, 15);
 
-    let (bytes_read, _) = buffer.read(&mut dst).into();
-    assert_eq!(bytes_read, bytes_written);
+    let (bytes_read, need_more_reads) = buffer.read(&mut dst).into();
+    assert_eq!(bytes_written, bytes_read);
+    assert!(!need_more_reads);
     assert_eq!(dst[..bytes_read], garbage[..bytes_written]);
 }

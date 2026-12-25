@@ -29,26 +29,29 @@ pub struct WriteOnly;
 /// Use to represent a readable and writable circular buffer.
 pub struct ReadWrite;
 
-pub trait CircularBufferMode {}
-impl CircularBufferMode for ReadOnly {}
-impl CircularBufferMode for WriteOnly {}
-impl CircularBufferMode for ReadWrite {}
+pub trait CircularBufferMode { const WIPE: bool; }
+impl CircularBufferMode for ReadOnly  { const WIPE: bool = false; }
+impl CircularBufferMode for WriteOnly { const WIPE: bool = true;  }
+impl CircularBufferMode for ReadWrite { const WIPE: bool = true;  }
 
 /// Represents the first 8 bytes of the TX and RX buffers as atomic `u32`s.
-pub(crate) struct CircBufferHeader<'d> {
+pub(crate) struct CircBufferHeader<'d, T> {
     pub(crate) rd_idx: &'d AtomicUsize,
     pub(crate) wr_idx: &'d AtomicUsize,
+    _mode: PhantomData<T>,
 }
 
-impl<'d> CircBufferHeader<'d> {
+impl<'d, T> CircBufferHeader<'d, T> where T: CircularBufferMode {
     /// Zeros the atomic values and builds a header struct
     pub(crate) fn init(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self {
-        // For `CircularBuffer<ReadWrite>::split`, destroying and then
-        // re-constructing dedicated `ReadOnly` and `WriteOnly` should
-        // be fine since these are atomic writes.
-        rd_idx.store(0, atomic::Ordering::Release);
-        wr_idx.store(0, atomic::Ordering::Release);
-        Self { rd_idx, wr_idx }
+        // to avoid race conditions, we gate with associated values; creating
+        // a reader would effectively wipe data in the buffer by resetting
+        // these indices
+        if T::WIPE {
+            rd_idx.store(0, atomic::Ordering::Release);
+            wr_idx.store(0, atomic::Ordering::Release);
+        }
+        Self { rd_idx, wr_idx, _mode: PhantomData }
     }
 }
 
@@ -62,9 +65,8 @@ impl<'d> CircBufferHeader<'d> {
 /// considered undefined behavior by the compiler. The ICMsg implementation
 /// handles this on its own though
 pub struct CircularBuffer<'d, Mode> {
-    pub(crate) header: CircBufferHeader<'d>,
+    pub(crate) header: CircBufferHeader<'d, Mode>,
     pub(crate) inner: &'d mut [u8],
-    pub(crate) _mode: PhantomData<Mode>
 }
 
 impl<'d, T> CircularBuffer<'d, T>
@@ -87,7 +89,10 @@ where
     /// by the slice.
     pub fn new(inner: &'d mut [u8]) -> Result<CircularBuffer<'d, T>, BufferCreateError> {
         // split the raw shared-memory buffer and divy up the header fields and in-use memory
-        unsafe fn split<'d>(raw: &'d mut [u8]) -> Result<(CircBufferHeader<'d>, &'d mut [u8]), BufferCreateError> { 
+        unsafe fn split<'d, T>(raw: &'d mut [u8]) -> Result<(CircBufferHeader<'d, T>, &'d mut [u8]), BufferCreateError>
+        where
+            T: CircularBufferMode
+        { 
             if raw.len() < 2*core::mem::size_of::<usize>() {
                 return Err(BufferCreateError::BufferTooSmall);
             }
@@ -108,7 +113,7 @@ where
 
             // here too!!! 
             let header = unsafe {
-                CircBufferHeader::init(to_atomic(rd_idx), to_atomic(wr_idx))
+                CircBufferHeader::<T>::init(to_atomic(rd_idx), to_atomic(wr_idx))
             };
 
             // Zephyr's ICMsg spec drops the last byte from the active memory region
@@ -119,7 +124,7 @@ where
 
         let (header, inner) = unsafe { split(inner) }?;
 
-        Ok(Self { header, inner, _mode: PhantomData })
+        Ok(Self { header, inner })
     }
     pub fn destroy(self) -> &'d mut [u8] {
         // we reconstruct the original slice provided to the constructor
@@ -289,6 +294,10 @@ impl<'d> CircularBuffer<'d, ReadWrite> {
     }
     /// Split the `ReadWrite` circular buffer into dedicated
     /// `ReadOnly` and `WriteOnly` circular buffers.
+    ///
+    /// # Side effects:
+    ///
+    /// Resets the buffer. Make sure the buffer is empty if that's not what you want
     pub fn split(self) -> (CircularBuffer<'d, ReadOnly>, CircularBuffer<'d, WriteOnly>) {
         let inner: &mut [u8] = self.destroy();
 
@@ -303,6 +312,10 @@ impl<'d> CircularBuffer<'d, ReadWrite> {
                 core::slice::from_raw_parts_mut(core::ptr::from_mut(&mut inner[0]), len)
             )
         };
+
+        // For `CircularBuffer<ReadWrite>::split`, destroying and then
+        // re-constructing dedicated `ReadOnly` and `WriteOnly` should
+        // be fine since these are atomic writes.
 
         // safe to unwrap here. if `self` exists, then we know
         // that creation succeeded once, so re-instantiating
@@ -405,3 +418,4 @@ mod test {
         assert_eq!(rx, matching);
     }
 }
+

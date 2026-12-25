@@ -1,7 +1,8 @@
-/// An example to showcase actively reading from an writing to the buffer.
+/// An example to showcase actively reading from and writing to the buffer.
 /// This example uses `ReadWrite` because it's (likely) running on a host,
 /// if you're running this on embedded over shared-memory, you'd do a
-/// `ReadOnly` on one end and `WriteOnly` and it *should* work the same way.
+/// `ReadOnly` on one end and `WriteOnly` on the other and it *should*
+/// work the same way.
 ///
 /// Side note:
 /// This example worked perfectly on the very first try. Shout out unit tests
@@ -26,10 +27,12 @@ fn random_array<const N: usize>() -> [u8; N] {
 }
 
 fn main() {
-    const N: usize = 100000;
+    // make it a multiple of 4 for the best results
+    const N: usize = 10000;
+    const { assert!(N>10, "N must be greater than 10"); }
 
     let message = random_array::<N>();
-    println!("Message to send: {:?}", &message);
+    println!("Message to send: {:?} ... and {} more byte(s)", &message[..10], N-10);
 
     let mut data_buf = [0u8; 64];
     let (mut rx, mut tx) = CircularBuffer::<ReadWrite>::new(&mut data_buf).unwrap().split();
@@ -58,9 +61,9 @@ fn main() {
     assert_eq!(progress.0, N);
     assert_eq!(progress.1, N);
 
-    println!("Over the wire: {:?}", receiver);
+    println!("Over the wire:   {:?} ... and {} more byte(s)", &receiver[..10], N-10);
     
     assert_eq!(receiver, message);
     
-    println!("Message received!");
+    println!("Message received successfully!");
 }

@@ -29,7 +29,7 @@ impl Into<(usize, bool)> for WriteStatus {
     ///
     /// # Layout
     /// - `usize`: Number of bytes read
-    /// - `bool`: "Is there more to read?"
+    /// - `bool`: "Is the buffer full?"
     fn into(self) -> (usize, bool) {
         let inner = match self {
             Self::Success(n) => n,
