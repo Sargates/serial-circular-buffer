@@ -1,5 +1,6 @@
 /// An error denoting why creationg failed
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum BufferCreateError {
     /// Thrown when the size of a supplied slice is less than 8 bytes.
     /// Can't fit read/write indices within size provided
@@ -7,6 +8,7 @@ pub enum BufferCreateError {
 }
 
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum WriteStatus {
     /// Signifies that a write was successful with no side effects
     ///
@@ -41,9 +43,11 @@ impl Into<(usize, bool)> for WriteStatus {
 }
 
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum WriteError {}
 
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ReadStatus {
     /// Signifies that the buffer is now empty
     ///
@@ -77,4 +81,5 @@ impl Into<(usize, bool)> for ReadStatus {
 }
 
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ReadError {}

@@ -12,7 +12,6 @@ use rand::{SeedableRng, Rng};
 
 use scb::*;
 
-
 fn random_array<const N: usize>() -> [u8; N] {
     let mut rng = ChaCha12Rng::from_seed([42; 32]);
 

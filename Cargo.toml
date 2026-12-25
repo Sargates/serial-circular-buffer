@@ -8,9 +8,11 @@ keywords = [ "circular", "ring", "buffer", "no_std", "embedded" ]
 categories = [ "no-std", "embedded" ]
 
 [dependencies]
+defmt = { version = "1.2.0", optional = true }
 
 [dev-dependencies]
 rand = { version = "0.10.5", features = ["chacha"] }
 
 [features]
 default = []
+defmt = ["dep:defmt"]
