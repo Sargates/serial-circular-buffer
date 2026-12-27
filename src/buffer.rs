@@ -38,6 +38,9 @@ impl CircularBufferMode for ReadWrite { const WIPE: bool = true;  }
 pub(crate) struct CircBufferHeader<'d, T> {
     pub(crate) rd_idx: &'d AtomicUsize,
     pub(crate) wr_idx: &'d AtomicUsize,
+    /// a local tracker to avoid the overhead of atomic reads. either
+    /// `wr_idx` or `rd_idx` gets this value written after every operation
+    pub(crate) inner: usize,
     _mode: PhantomData<T>,
 }
 
@@ -47,11 +50,10 @@ impl<'d, T> CircBufferHeader<'d, T> where T: CircularBufferMode {
         // to avoid race conditions, we gate with associated values; creating
         // a reader would effectively wipe data in the buffer by resetting
         // these indices
-        if T::WIPE {
-            rd_idx.store(0, atomic::Ordering::Release);
-            wr_idx.store(0, atomic::Ordering::Release);
-        }
-        Self { rd_idx, wr_idx, _mode: PhantomData }
+        if T::WIPE { wr_idx.store(0, atomic::Ordering::Release); }
+        else       { rd_idx.store(0, atomic::Ordering::Release); }
+        let inner = 0;
+        Self { rd_idx, wr_idx, inner, _mode: PhantomData }
     }
 }
 
@@ -60,10 +62,9 @@ impl<'d, T> CircBufferHeader<'d, T> where T: CircularBufferMode {
 /// The implementation assumes it has ownership over the region represented by
 /// the slice because creating an owned array is a pain in the ass in embedded.
 ///
-/// As a tidbit, arbitrarily defining `&[u8]` over memory using
+/// As a sidenote, arbitrarily defining `&[u8]` over memory using
 /// `slice::from_raw_parts_mut` without first using `&[MaybeUninit<u8>]` is
-/// considered undefined behavior by the compiler. The ICMsg implementation
-/// handles this on its own though
+/// considered undefined behavior by the compiler.
 pub struct CircularBuffer<'d, Mode> {
     pub(crate) header: CircBufferHeader<'d, Mode>,
     pub(crate) inner: &'d mut [u8],
@@ -121,7 +122,6 @@ where
             Ok((header, raw.split_at_mut(raw_len-1).0))
         }
 
-
         let (header, inner) = unsafe { split(inner) }?;
 
         Ok(Self { header, inner })
@@ -157,29 +157,26 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         //     The Indexes (rd_idx and wr_idx) are wrapped around when they reach the end of the data buffer.
         //     The FIFO is empty if rd_idx == wr_idx.
         //     The FIFO has one byte less capacity than the data buffer length.
-        let tx = &mut self.inner;
         let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
-        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+        let wr_idx = self.header.inner;
+        // let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
 
         // the commpiler probably makes this optimization already, whatever
         let src_len = src.len();
-        let dst_len = tx.len();
-
-        // the number of unread bytes in the buffer
-        let unread_data_count = if wr_idx >= rd_idx
-             { wr_idx - rd_idx }
-        else { dst_len + wr_idx - rd_idx };
+        let dst_len = self.inner.len();
 
         // the most bytes that *could* be written in this operation
-        let maximum_bytes_writable =
-            if wr_idx == prev(rd_idx, dst_len)
-                 { 0 }
-            else { core::cmp::min(dst_len-1, src_len) }
-        ;
+        let maximum_bytes_writable = core::cmp::min(self.empty_space(), src_len);
+        // performance optimization to return early
+        if maximum_bytes_writable == 0 { return WriteStatus::BufferFull(0) }
 
+        // the number of unread bytes in the buffer
+        let unread_data = self.unread_bytes();
+
+        let tx = &mut self.inner;
         // the most that we can fill the buffer is `dst_len`-1
         // so if the data we want to write 
-        let new_wr_idx = if src_len + unread_data_count >= dst_len {
+        let new_wr_idx = if src_len + unread_data >= dst_len {
             // writing all of `src` would overwrite unread
             // data, we need to clamp it to `rd_idx-1`
             prev(rd_idx, dst_len)
@@ -202,7 +199,9 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
             tx[wr_idx..new_wr_idx].copy_from_slice(&src[..n_bytes_written]);
         }
 
-        self.header.wr_idx.store(new_wr_idx, atomic::Ordering::Release);
+        self.header.inner = new_wr_idx;
+        self.header.wr_idx.store(self.header.inner, atomic::Ordering::Release);
+        // self.header.wr_idx.store(new_wr_idx, atomic::Ordering::Release);
 
         if new_wr_idx == prev(rd_idx, dst_len)
              { WriteStatus::BufferFull(n_bytes_written) }
@@ -217,9 +216,30 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
         self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
     }
+
+    /// Gets the number of "empty" bytes (writable) in the array; the maximum
+    /// number of bytes writable to the array
+    pub fn empty_space(&self) -> usize {
+        let dst_len = self.inner.len();
+
+        // the maximum number of bytes that can be written
+        // is `N-1` for `self.inner.len() == N`
+        dst_len-1 - self.unread_bytes()
+    }
+
+    /// Calculates the number of bytes that are
+    /// readable from the complementary `ReadOnly`
+    pub fn unread_bytes(&self) -> usize {
+        let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
+        let wr_idx = self.header.inner;
+        let dst_len = self.inner.len();
+
+        // the number of unread bytes in the buffer
+        if wr_idx >= rd_idx { wr_idx - rd_idx }
+        else                { dst_len + wr_idx - rd_idx }
+    }
 }
 impl<'d> CircularBuffer<'d, ReadOnly> {
-
     /// Perform a read on the circular buffer
     ///
     /// # Safety
@@ -235,63 +255,84 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
         //     The FIFO is empty if rd_idx == wr_idx.
         //     The FIFO has one byte less capacity than the data buffer length.
 
+        let (status, new_rd_idx) = self._peek(dst);
+
+        self.header.inner = new_rd_idx;
+        self.header.rd_idx.store(self.header.inner, atomic::Ordering::Release);
+        status
+    }
+    fn _peek(&mut self, dst: &mut [u8]) -> (ReadStatus, usize) {
         let rx = &self.inner;
-        let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
-        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+        let rd_idx = self.header.inner;
 
         // the commpiler probably makes this optimization already, whatever
         let src_len = rx.len();
         let dst_len = dst.len();
 
-        // range: [0,src_len)
-        let n_bytes_available: usize =
-            if rd_idx <= wr_idx { wr_idx - rd_idx }
-            else                { src_len + wr_idx - rd_idx }
-        ;
+        let n_bytes_in_buffer = self.bytes_left_to_read();
+        if n_bytes_in_buffer == 0 { return (ReadStatus::BufferEmpty(0), rd_idx) }
 
-        let bytes_read = core::cmp::min(n_bytes_available, dst_len);
-        let dst = &mut dst[..bytes_read]; // cut off the rest, makes index math easier
+        let max_bytes_readable = core::cmp::min(n_bytes_in_buffer, dst_len);
+        let dst = &mut dst[..max_bytes_readable]; // cut off the rest, makes index math easier
 
         let bytes_until_wrap = src_len-rd_idx;
 
-        let new_rd_idx = if bytes_until_wrap >= bytes_read {
-            dst[..bytes_read].copy_from_slice(&rx[rd_idx..rd_idx+bytes_read]);
-            rd_idx+bytes_read
+        let new_rd_idx = if bytes_until_wrap >= max_bytes_readable {
+            dst[..max_bytes_readable].copy_from_slice(&rx[rd_idx..rd_idx+max_bytes_readable]);
+            rd_idx+max_bytes_readable
         } else {
             dst[..bytes_until_wrap].copy_from_slice(&rx[rd_idx..]);
-            dst[bytes_until_wrap..].copy_from_slice(&rx[..rd_idx+bytes_read-src_len]);
-            rd_idx+bytes_read-src_len
+            dst[bytes_until_wrap..].copy_from_slice(&rx[..rd_idx+max_bytes_readable-src_len]);
+            rd_idx+max_bytes_readable-src_len
         };
 
-        self.header.rd_idx.store(new_rd_idx, atomic::Ordering::Release);
-
         // were we clamped?
-        if n_bytes_available > dst_len
-             { ReadStatus::BufferNotEmpty(bytes_read) }
-        else { ReadStatus::BufferEmpty(bytes_read) }
+        let status = if n_bytes_in_buffer > dst_len
+             { ReadStatus::BufferNotEmpty(max_bytes_readable) }
+        else { ReadStatus::BufferEmpty(max_bytes_readable) };
+
+        (status, new_rd_idx)
+    }
+    /// Peek at the data in the buffer
+    ///
+    /// Does not increment the read head `rd_idx`
+    pub fn peek(&mut self, dst: &mut [u8]) -> ReadStatus {
+        let (status, _) = self._peek(dst);
+        status
+    }
+    pub fn bytes_left_to_read(&self) -> usize {
+        let rd_idx = self.header.inner;
+        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+
+        // range: [0,src_len)
+        if rd_idx <= wr_idx { wr_idx - rd_idx }
+        else                { self.inner.len() + wr_idx - rd_idx }
+
     }
 }
 
 impl<'d> CircularBuffer<'d, ReadWrite> {
-    /// Equivalent to `CircularBuffer<WriteOnly>::write`
-    pub fn write(&mut self, src: &[u8]) -> WriteStatus {
-        unsafe {
-            core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, WriteOnly>>(self)
-                .write(src)
-        }
-    }
-    /// Equivalent to `CircularBuffer<WriteOnly>::reset`
-    pub fn reset(&mut self) {
-        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
-        self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
-    }
-    /// Equivalent to `CircularBuffer<ReadOnly>::read`
-    pub fn read(&mut self, dst: &mut [u8]) -> ReadStatus {
-        unsafe {
-            core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, ReadOnly>>(self)
-                .read(dst)
-        }
-    }
+    //* these functions break the tracking of `inner`
+    //* just use `split` after creation
+    // /// Equivalent to `CircularBuffer<WriteOnly>::write`
+    // pub fn write(&mut self, src: &[u8]) -> WriteStatus {
+    //     unsafe {
+    //         core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, WriteOnly>>(self)
+    //             .write(src)
+    //     }
+    // }
+    // /// Equivalent to `CircularBuffer<WriteOnly>::reset`
+    // pub fn reset(&mut self) {
+    //     let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
+    //     self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
+    // }
+    // /// Equivalent to `CircularBuffer<ReadOnly>::read`
+    // pub fn read(&mut self, dst: &mut [u8]) -> ReadStatus {
+    //     unsafe {
+    //         core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, ReadOnly>>(self)
+    //             .read(dst)
+    //     }
+    // }
     /// Split the `ReadWrite` circular buffer into dedicated
     /// `ReadOnly` and `WriteOnly` circular buffers.
     ///

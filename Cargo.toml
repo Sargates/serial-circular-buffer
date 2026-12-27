@@ -11,7 +11,9 @@ categories = [ "no-std", "embedded" ]
 defmt = { version = "1.2.0", optional = true }
 
 [dev-dependencies]
-rand = { version = "0.10.5", features = ["chacha"] }
+futures = "0.3.34"
+shared = { path = "examples/shared" }
+tokio = { version = "1.55.0", features = ["full"] }
 
 [features]
 default = []
