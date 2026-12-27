@@ -7,23 +7,9 @@
 /// Side note:
 /// This example worked perfectly on the very first try. Shout out unit tests
 
-use rand::rngs::ChaCha12Rng;
-use rand::{SeedableRng, Rng};
-
 use scb::*;
 
-fn random_array<const N: usize>() -> [u8; N] {
-    let mut rng = ChaCha12Rng::from_seed([42; 32]);
-
-    let mut out = [0u8; N];
-
-    for i in 0..N/4 {
-        let array: [u8; 4] = rng.next_u32().to_le_bytes();
-        out[4*i..4*(i+1)].copy_from_slice(&array);
-    }
-
-    out
-}
+use shared::random_array;
 
 fn main() {
     // make it a multiple of 4 for the best results
