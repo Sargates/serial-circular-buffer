@@ -30,6 +30,12 @@ impl<'d, WriteOnly> CircularBuffer<'d, WriteOnly> {
         )
     }
 }
+impl<'d, WriteOnly> CircularBuffer<'d, WriteOnly> {
+    pub fn reset_heads(&mut self) {
+        self.header.wr_idx.store(0, atomic::Ordering::Release);
+        self.header.rd_idx.store(0, atomic::Ordering::Release);
+    }
+}
 
 #[repr(align(8))]
 struct Alignment<const N: usize>([u8; N]);
@@ -267,15 +273,39 @@ fn write_unread_bytes() {
 
 #[test]
 fn write_empty_space() {
-    let src = [32; 6];
-    let mut dst = pad::<16, 33>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let mut dst = pad::<16, 33>([0; 16]);
     let mut buffer = make_writeable(&mut dst.0);
 
-    let (bytes_written, _) = buffer.write(&src).into();
-    let empty_space = buffer.empty_space();
+    fn test(buffer: &mut CircularBuffer<'_, WriteOnly>, src: &[u8]) {
+        buffer.reset();
+        let (bytes_written, _) = buffer.write(&src).into();
+        assert_eq!(bytes_written, buffer.unread_bytes());
+        assert_eq!(bytes_written, 15 - buffer.empty_space());
+    }
 
-    //* hardcoded
-    assert_eq!(bytes_written, 15 - empty_space);
+    let data = std::vec![
+        [7, 25, 51, 56, 80, 92, 96, 123, 127, 134, 138, 170, 187, 198, 220, 234    ],
+        [5, 9, 34, 43, 52, 58, 73, 75, 101, 122, 139, 166, 171, 190, 235, 247      ],
+        [3, 10, 16, 20, 32, 42, 48, 56, 67, 103, 136, 170, 224, 237, 243, 248      ],
+        [4, 15, 19, 83, 93, 98, 100, 111, 120, 135, 164, 169, 200, 202, 224, 240   ],
+        [8, 35, 92, 118, 120, 135, 149, 152, 172, 181, 190, 194, 201, 205, 228, 253],
+        [29, 35, 80, 98, 136, 138, 144, 167, 185, 197, 203, 208, 209, 211, 213, 238],
+        [2, 36, 42, 49, 72, 114, 133, 160, 173, 185, 186, 210, 213, 219, 222, 227  ],
+        [22, 33, 37, 40, 59, 83, 100, 105, 151, 152, 153, 168, 189, 228, 234, 248  ],
+        [19, 25, 49, 96, 101, 115, 119, 136, 137, 159, 167, 175, 219, 226, 240, 242],
+        [36, 37, 58, 95, 97, 109, 111, 112, 126, 138, 160, 181, 183, 188, 202, 240 ],
+        [6, 44, 46, 75, 103, 121, 125, 140, 155, 161, 178, 193, 206, 241, 245, 249 ],
+        [7, 19, 23, 28, 36, 53, 74, 86, 108, 111, 115, 133, 150, 154, 164, 239     ],
+        [11, 29, 43, 61, 88, 110, 117, 127, 135, 149, 173, 177, 185, 202, 212, 241 ],
+        [21, 26, 27, 46, 50, 54, 78, 114, 146, 168, 173, 174, 175, 210, 235, 252   ],
+        [2, 16, 27, 96, 129, 149, 182, 183, 184, 189, 207, 215, 216, 233, 243, 250 ],
+        [7, 22, 31, 39, 46, 47, 62, 96, 114, 138, 171, 188, 200, 206, 253, 255     ],
+        [8, 14, 53, 72, 85, 96, 100, 115, 121, 124, 137, 156, 158, 192, 207, 247   ]
+    ];
+
+    for i in 0..=16 {
+        test(&mut buffer, &data[i][..i])
+    }
 }
 
 // ************************** Read-Only Tests **************************
@@ -470,6 +500,29 @@ fn rw_basic() {
     assert_eq!(bytes_read, bytes_written);
     assert_eq!(dst[..bytes_read], garbage[..bytes_written]);
 }
+
+#[test]
+fn rw_peek_test() {
+    let mut dst = [0; 16];
+    let src_data = [7, 25, 51, 56, 80, 92, 96, 123, 127, 134, 138, 170, 187, 198, 220, 234];
+    let mut internal = pad::<16, 33>(src_data.clone());
+    let buffer = make_readwrite(&mut internal.0);
+    let (mut rx, mut tx) = buffer.split();
+
+    let mut peek = move |dst: &mut [u8], i: usize| {
+        tx.reset_heads();
+        tx.set_heads(0, 15);
+        dst.fill(0);
+        let (bytes_read,_) = rx.peek(&mut dst[..i]).into();
+        assert_eq!(bytes_read, i);
+        assert_eq!(dst[..i], src_data[..i]);
+    };
+
+    for i in 0..16 {
+        peek(&mut dst, i);
+    }
+}
+
 
 #[test]
 fn rw_all_available() {

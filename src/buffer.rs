@@ -295,11 +295,12 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
     }
     /// Peek at the data in the buffer
     ///
-    /// Does not increment the read head `rd_idx`
+    /// Does not increment the read head `rd_idx`. Otherwise equivalent to `read`
     pub fn peek(&mut self, dst: &mut [u8]) -> ReadStatus {
         let (status, _) = self._peek(dst);
         status
     }
+    /// The number of bytes made available to `CircularBuffer<ReadOnly>` readers of the buffer
     pub fn bytes_left_to_read(&self) -> usize {
         let rd_idx = self.header.inner;
         let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
