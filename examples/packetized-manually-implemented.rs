@@ -145,10 +145,10 @@ impl Packet {
 async fn main() {
     const N: usize = 30000;
     const { assert!(N>10, "N must be greater than 10"); }
-    let message = random_array::<N>();
+    let mut message = random_array::<N>();
     println!("Message to send: {:?} ... and {} more byte(s)", &message[..10], N-10);
 
-    let packets = random_parition(&message)
+    let packets = random_parition(&mut message)
         .map(|e| Packet::new(e))
         .collect::<Vec<Packet>>()
     ;
@@ -157,8 +157,8 @@ async fn main() {
     let (mut rx, mut tx) = CircularBuffer::<ReadWrite>::new(&mut data_buf).unwrap().split();
 
     // generate random packets
-    let rx_data = [0u8; N];
-    let mut receivers = random_parition(&rx_data)
+    let mut rx_data = [0u8; N];
+    let mut receivers = random_parition(&mut rx_data)
         .map(|e| Packet::new(e))
         .collect::<Vec<Packet>>()
     ;

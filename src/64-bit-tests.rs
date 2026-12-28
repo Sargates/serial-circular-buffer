@@ -3,6 +3,7 @@ extern crate std;
 use core::sync::atomic;
 
 use crate::*;
+use crate::buffer::markers::*;
 
 impl<'d> CircularBuffer<'d, Write> {
     pub fn dump(&self) -> (usize, usize, usize, &[u8]) {
@@ -53,14 +54,14 @@ fn pad<const N: usize, const M: usize>(dst: [u8; N]) -> Alignment<M> {
     aligned.0[PTR_PAD..M-1].copy_from_slice(&dst);
     aligned
 }
-fn make_writeable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Write> {
+pub fn make_writeable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Write> {
     CircularBuffer::<Write>::new(input).unwrap()
 }
 
-fn make_readable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Read> {
+pub fn make_readable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Read> {
     CircularBuffer::<Read>::new(input).unwrap()
 }
-fn make_readwrite<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadWrite> {
+pub fn make_readwrite<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadWrite> {
     CircularBuffer::<ReadWrite>::new(input).unwrap()
 }
 

@@ -17,4 +17,19 @@ tokio = { version = "1.55.0", features = ["full"] }
 
 [features]
 default = []
-defmt = ["dep:defmt"]
+# `nb/defmt=0-3` is unstable, but whatever
+defmt = [ "dep:defmt" ]
+packetized = []
+
+
+[[example]]
+name = "read-write"
+
+[[example]]
+name = "async-read-write"
+
+[[example]]
+name = "packetized-manually-implemented"
+
+[[example]]
+name = "throughput-performance"

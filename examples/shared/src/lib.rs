@@ -21,11 +21,11 @@ pub fn to_mbps(n_bytes: u128, nanos: u128) -> f64 {
     8.0 * (n_bytes as f64 * 0.000_001) / (nanos as f64 * 0.000_000_001)
 }
 
-pub fn random_parition<'d>(mut data: &'d [u8]) -> impl Iterator<Item=&'d [u8]> {
+pub fn random_parition<'d>(mut data: &'d mut [u8]) -> impl Iterator<Item=&'d mut [u8]> {
     // "random", but whatever
     let mut rng = ChaCha12Rng::from_seed([127; 32]);
 
-    let mut vec: Vec<&[u8]> = Vec::new();
+    let mut vec: Vec<&mut [u8]> = Vec::new();
     let mut len: Vec<u8> = Vec::new();
 
     'outer: loop {
@@ -34,7 +34,7 @@ pub fn random_parition<'d>(mut data: &'d [u8]) -> impl Iterator<Item=&'d [u8]> {
             let mut len: usize = std::cmp::max(*len as usize, 1);
             if len > data.len() { len = data.len() }
 
-            let (partition, new_data) = data.split_at(len);
+            let (partition, new_data) = data.split_at_mut(len);
             vec.push(partition);
 
             data = new_data;

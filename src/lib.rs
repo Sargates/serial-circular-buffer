@@ -1,20 +1,12 @@
 #![no_std]
 
-// **************** The circular buffer ****************
 mod buffer;
-pub use buffer::*;
+pub use buffer::{CircularBuffer, markers, codes as buffer_codes};
+pub use buffer::codes::{ReadStatus, WriteStatus};
+pub use markers::{Read, Write, ReadWrite};
 
-// ******************* Status codes *******************
-mod return_codes;
-pub mod codes {
-    use crate::return_codes;
-
-    pub use return_codes::{
-        BufferCreateError,
-        WriteStatus, WriteError,
-        ReadStatus, ReadError,
-    };
-}
+#[cfg(feature = "packetized")]
+pub mod packet;
 
 #[cfg(target_pointer_width = "64")]
 #[cfg(test)]
