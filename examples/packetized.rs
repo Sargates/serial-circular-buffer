@@ -4,11 +4,12 @@ use tokio;
 
 use scb::*;
 
-use shared::{random_array, random_parition, to_mbps};
+use shared::{random_array, random_parition, /* to_mbps */};
 
 enum ReadResult<T> {
     /// In case the maximum size of a packet isn't knowable at compile time
     ProvidedDstTooSmall,
+    WatchdogTimeout,
     Success(T)
 }
 
@@ -20,7 +21,9 @@ enum WriteResult {
 
 /// The returned slice is the relevant portion of `dst` that contains the
 /// packet data.
-async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, ReadOnly>, dst: &'b mut [u8]) -> ReadResult<&'b mut [u8]> {
+async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, Read>, dst: &'b mut [u8]) -> ReadResult<&'b mut [u8]> {
+    const WATCHDOG_THRESH: usize = 100;
+    let mut watchdog: usize = 0;
     // fuckery to avoid passing a reference to captured data after the future is polled to completion
     let len = dst.len();
     let mut buf = Some(dst);
@@ -28,8 +31,15 @@ async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, ReadOnly>, ds
         cx.waker().wake_by_ref();
         let mut peek_buf: [u8; 2] = [0; 2];
         let (bytes_read, need_more_reads) = reader.peek(&mut peek_buf).into();
+        // threshold to avoid deadlocking whenever desynchronizations occurs
+        if watchdog >= WATCHDOG_THRESH {
+            // println!("[r] watchdog");
+            return core::task::Poll::Ready(ReadResult::WatchdogTimeout);
+        }
+
         if bytes_read == 0 && !need_more_reads {
             // println!("[r] no data to read from buffer");
+            watchdog += 1;
             return core::task::Poll::Pending;
         }
         // the data layout for this packet
@@ -44,6 +54,7 @@ async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, ReadOnly>, ds
         // multi-core/multi-threaded setups, maybe not for a packetized wrapper
         if required_bytes > reader.bytes_left_to_read() {
             // println!("[r] not enough bytes in buffer to write into packet");
+            watchdog += 1;
             return core::task::Poll::Pending;
         }
         if required_bytes > len {
@@ -59,7 +70,7 @@ async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, ReadOnly>, ds
     .await
 }
 
-async fn write_packet_async<'d>(writer: &mut CircularBuffer<'d, WriteOnly>, packet: &[u8]) -> WriteResult {
+async fn write_packet_async<'d>(writer: &mut CircularBuffer<'d, Write>, packet: &[u8]) -> WriteResult {
     const WATCHDOG_THRESH: usize = 100;
     let mut watchdog: usize = 0;
     core::future::poll_fn(move |cx| {
@@ -102,9 +113,10 @@ async fn write_packet_async<'d>(writer: &mut CircularBuffer<'d, WriteOnly>, pack
 struct Packet { inner: Box<[u8]> }
 
 impl Packet {
-    /// Create a new packet from a vector of data
+    /// Create a new heap-allocated packet from a slice of data
     ///
-    /// You probably wouldn't want to construct these from a `Vec`, but whatever
+    /// You probably wouldn't want to construct these from a `Vec`,
+    /// but whatever
     fn new(data: &[u8]) -> Self {
         let mut inner = Vec::new();
         inner.extend([0, 0, 0,0 ]);
@@ -144,22 +156,24 @@ async fn main() {
     let mut data_buf = [0u8; 0x800];
     let (mut rx, mut tx) = CircularBuffer::<ReadWrite>::new(&mut data_buf).unwrap().split();
 
+    // generate random packets
     let rx_data = [0u8; N];
     let mut receivers = random_parition(&rx_data)
         .map(|e| Packet::new(e))
         .collect::<Vec<Packet>>()
     ;
 
-    let start = std::time::Instant::now();
     for (receiver, packet) in receivers.iter_mut().zip(&packets) {
         let packet = packet.inner();
         let dst = receiver.inner_mut();
         loop {
             match tokio::join!(read_packet_async(&mut rx, dst), write_packet_async(&mut tx, &packet)) {
                 (ReadResult::ProvidedDstTooSmall, _)
-                    => panic!("Handle this however you want"),
+                    => panic!("Provided read buffer cannot fit the packet. Handle this however you want"),
+                (ReadResult::WatchdogTimeout, _)
+                    => panic!("Reader timed out. Handle this however you want"),
                 (_, WriteResult::WatchdogTimeout)
-                    => panic!("Handle this however you want"),
+                    => panic!("Writer timed out. Handle this however you want"),
                 (ReadResult::Success(_next_packet), WriteResult::Success(_bytes_written))
                     => {
                     // do something with the packet
@@ -169,23 +183,11 @@ async fn main() {
         }
         assert_eq!(dst, packet);
     }
-    // this doesn't work because packets are heap-allocated and not slices within the array :(
+
+    // this doesn't work because of padding and the fact that packets are
+    // heap-allocated and not slices within the array :(
     // assert_eq!(rx_data, message);
 
     println!("Packets received successfully!");
-
-    let end = std::time::Instant::now();
-    let diff = (end-start) as std::time::Duration;
-    let n_bytes = packets
-        .iter()
-        .map(|p| p.inner().len())
-        .fold(0u128, |mut a, e| { a += e as u128; a })
-    ;
-    println!("****************************************************************************************");
-    println!("Be aware that this metric is meaningless because it is extremely configuration-dependent");
-    println!("****************************************************************************************");
-    println!("Time taken:      {:3.3} microseconds", diff.as_nanos() as f64 * 0.001);
-    println!("Data transfered: {:3.3} MB", n_bytes as f64 * 0.000_001);
-    println!("Data rate:       {:3.3} Mb/s", to_mbps(n_bytes as u128, diff.as_nanos()));
 }
 

@@ -4,36 +4,39 @@ use core::sync::atomic;
 
 use crate::*;
 
-impl<'d, T> CircularBuffer<'d, T>
-where
-    T: CircularBufferMode
-{
-    pub fn set_heads(&mut self, rd_idx: usize, wr_idx: usize) {
-        if T::WIPE {
-            self.header.rd_idx.store(rd_idx, atomic::Ordering::Release);
-            self.header.inner = wr_idx;
-            self.header.wr_idx.store(self.header.inner, atomic::Ordering::Release);
-        } else {
-            self.header.inner = rd_idx;
-            self.header.rd_idx.store(self.header.inner, atomic::Ordering::Release);
-            self.header.wr_idx.store(wr_idx, atomic::Ordering::Release);
-        }
-    }
-}
-impl<'d, WriteOnly> CircularBuffer<'d, WriteOnly> {
+impl<'d> CircularBuffer<'d, Write> {
     pub fn dump(&self) -> (usize, usize, usize, &[u8]) {
         (
             self.header.rd_idx.load(atomic::Ordering::Acquire),
             self.header.wr_idx.load(atomic::Ordering::Acquire),
-            self.header.inner,
+            self.header.inner.0,
             self.inner
         )
     }
 }
-impl<'d, WriteOnly> CircularBuffer<'d, WriteOnly> {
+
+impl<'d> CircularBuffer<'d, Read> {
+    pub fn set_heads(&mut self, rd_idx: usize, wr_idx: usize) {
+        self.header.wr_idx.store(wr_idx, atomic::Ordering::Release);
+        self.header.rd_idx.store(rd_idx, atomic::Ordering::Release);
+        self.header.inner.0 = rd_idx;
+    }
     pub fn reset_heads(&mut self) {
         self.header.wr_idx.store(0, atomic::Ordering::Release);
         self.header.rd_idx.store(0, atomic::Ordering::Release);
+        self.header.inner.0 = 0;
+    }
+}
+impl<'d> CircularBuffer<'d, Write> {
+    pub fn set_heads(&mut self, rd_idx: usize, wr_idx: usize) {
+        self.header.wr_idx.store(wr_idx, atomic::Ordering::Release);
+        self.header.rd_idx.store(rd_idx, atomic::Ordering::Release);
+        self.header.inner.0 = wr_idx;
+    }
+    pub fn reset_heads(&mut self) {
+        self.header.wr_idx.store(0, atomic::Ordering::Release);
+        self.header.rd_idx.store(0, atomic::Ordering::Release);
+        self.header.inner.0 = 0;
     }
 }
 
@@ -50,12 +53,12 @@ fn pad<const N: usize, const M: usize>(dst: [u8; N]) -> Alignment<M> {
     aligned.0[PTR_PAD..M-1].copy_from_slice(&dst);
     aligned
 }
-fn make_writeable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, WriteOnly> {
-    CircularBuffer::<WriteOnly>::new(input).unwrap()
+fn make_writeable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Write> {
+    CircularBuffer::<Write>::new(input).unwrap()
 }
 
-fn make_readable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadOnly> {
-    CircularBuffer::<ReadOnly>::new(input).unwrap()
+fn make_readable<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, Read> {
+    CircularBuffer::<Read>::new(input).unwrap()
 }
 fn make_readwrite<'d, const M: usize>(input: &'d mut [u8; M]) -> CircularBuffer::<'d, ReadWrite> {
     CircularBuffer::<ReadWrite>::new(input).unwrap()
@@ -276,7 +279,7 @@ fn write_empty_space() {
     let mut dst = pad::<16, 33>([0; 16]);
     let mut buffer = make_writeable(&mut dst.0);
 
-    fn test(buffer: &mut CircularBuffer<'_, WriteOnly>, src: &[u8]) {
+    fn test(buffer: &mut CircularBuffer<'_, Write>, src: &[u8]) {
         buffer.reset();
         let (bytes_written, _) = buffer.write(&src).into();
         assert_eq!(bytes_written, buffer.unread_bytes());
@@ -507,6 +510,7 @@ fn rw_peek_test() {
     let src_data = [7, 25, 51, 56, 80, 92, 96, 123, 127, 134, 138, 170, 187, 198, 220, 234];
     let mut internal = pad::<16, 33>(src_data.clone());
     let buffer = make_readwrite(&mut internal.0);
+
     let (mut rx, mut tx) = buffer.split();
 
     let mut peek = move |dst: &mut [u8], i: usize| {
@@ -522,7 +526,6 @@ fn rw_peek_test() {
         peek(&mut dst, i);
     }
 }
-
 
 #[test]
 fn rw_all_available() {

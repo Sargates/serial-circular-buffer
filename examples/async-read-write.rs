@@ -6,7 +6,7 @@ use scb::*;
 
 use shared::random_array;
 
-async fn read_async<'d>(reader: &mut CircularBuffer<'d, ReadOnly>, dst: &mut [u8]) -> usize {
+async fn read_async<'d>(reader: &mut CircularBuffer<'d, Read>, dst: &mut [u8]) -> usize {
     let mut accumulator = 0;
     core::future::poll_fn(move |cx| {
         // println!("[r] accumulator = {}", accumulator);
@@ -22,7 +22,7 @@ async fn read_async<'d>(reader: &mut CircularBuffer<'d, ReadOnly>, dst: &mut [u8
     .await
 }
 
-async fn write_async<'d>(writer: &mut CircularBuffer<'d, WriteOnly>, src: &[u8]) -> usize {
+async fn write_async<'d>(writer: &mut CircularBuffer<'d, Write>, src: &[u8]) -> usize {
     let mut accumulator = 0;
     core::future::poll_fn(move |cx| {
         // println!("[w] accumulator = {}", accumulator);

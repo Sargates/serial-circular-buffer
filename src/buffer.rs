@@ -21,38 +21,63 @@ pub(crate) fn next(i: usize, len: usize) -> usize {
 ///
 /// Note: "Read-only" refers exclusively to the data buffer;
 /// mutable access is still needed to perform reads.
-pub struct ReadOnly;
+pub struct Read;
 
 /// Used to represent a write-only circular buffer.
-pub struct WriteOnly;
+pub struct Write;
 
 /// Use to represent a readable and writable circular buffer.
 pub struct ReadWrite;
 
-pub trait CircularBufferMode { const WIPE: bool; }
-impl CircularBufferMode for ReadOnly  { const WIPE: bool = false; }
-impl CircularBufferMode for WriteOnly { const WIPE: bool = true;  }
-impl CircularBufferMode for ReadWrite { const WIPE: bool = true;  }
+pub trait Duplex<'d> {
+    fn from_raw(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self;
+}
+pub trait CircularBufferMode<'d> { type Mode: Duplex<'d>; }
+impl<'d> CircularBufferMode<'d> for Read      { type Mode = HalfDuplex<'d, Read>; }
+impl<'d> CircularBufferMode<'d> for Write     { type Mode = HalfDuplex<'d, Write>; }
+// this having `Mode = HalfDuplex<'d, Write>` is just to make the type system
+// happy. it could be anything that satisfies trait restraints since FullDuplex
+// is too annoying to support
+impl<'d> CircularBufferMode<'d> for ReadWrite { type Mode = HalfDuplex<'d, Write>; }
+
+#[allow(unused)]
+pub struct HalfDuplex<'d, T>(pub(crate) usize, pub(crate) &'d AtomicUsize, PhantomData<T>);
+impl<'d> Duplex<'d> for HalfDuplex<'d, Read> {
+    fn from_raw(rd_idx: &'d AtomicUsize, _wr_idx: &'d AtomicUsize) -> Self {
+        rd_idx.store(0, atomic::Ordering::Release);
+        HalfDuplex(0, rd_idx, PhantomData)
+    }
+}
+impl<'d> Duplex<'d> for HalfDuplex<'d, Write> {
+    fn from_raw(_rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self {
+        wr_idx.store(0, atomic::Ordering::Release);
+        HalfDuplex(0, wr_idx, PhantomData)
+    }
+}
 
 /// Represents the first 8 bytes of the TX and RX buffers as atomic `u32`s.
-pub(crate) struct CircBufferHeader<'d, T> {
+pub(crate) struct CircBufferHeader<'d, T>
+where
+    T: CircularBufferMode<'d>
+{
     pub(crate) rd_idx: &'d AtomicUsize,
     pub(crate) wr_idx: &'d AtomicUsize,
     /// a local tracker to avoid the overhead of atomic reads. either
     /// `wr_idx` or `rd_idx` gets this value written after every operation
-    pub(crate) inner: usize,
+    pub(crate) inner: T::Mode,
     _mode: PhantomData<T>,
 }
 
-impl<'d, T> CircBufferHeader<'d, T> where T: CircularBufferMode {
+impl<'d, T> CircBufferHeader<'d, T>
+where
+    T: CircularBufferMode<'d>
+{
     /// Zeros the atomic values and builds a header struct
     pub(crate) fn init(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self {
         // to avoid race conditions, we gate with associated values; creating
         // a reader would effectively wipe data in the buffer by resetting
         // these indices
-        if T::WIPE { wr_idx.store(0, atomic::Ordering::Release); }
-        else       { rd_idx.store(0, atomic::Ordering::Release); }
-        let inner = 0;
+        let inner = T::Mode::from_raw(rd_idx, wr_idx);
         Self { rd_idx, wr_idx, inner, _mode: PhantomData }
     }
 }
@@ -65,14 +90,16 @@ impl<'d, T> CircBufferHeader<'d, T> where T: CircularBufferMode {
 /// As a sidenote, arbitrarily defining `&[u8]` over memory using
 /// `slice::from_raw_parts_mut` without first using `&[MaybeUninit<u8>]` is
 /// considered undefined behavior by the compiler.
-pub struct CircularBuffer<'d, Mode> {
+pub struct CircularBuffer<'d, Mode> where
+    Mode: CircularBufferMode<'d>
+{
     pub(crate) header: CircBufferHeader<'d, Mode>,
     pub(crate) inner: &'d mut [u8],
 }
 
 impl<'d, T> CircularBuffer<'d, T>
 where
-    T: CircularBufferMode
+    T: CircularBufferMode<'d>
 {
     /// Create a new `CircularBuffer` over a region
     /// of memory represented by a slice.
@@ -92,7 +119,7 @@ where
         // split the raw shared-memory buffer and divy up the header fields and in-use memory
         unsafe fn split<'d, T>(raw: &'d mut [u8]) -> Result<(CircBufferHeader<'d, T>, &'d mut [u8]), BufferCreateError>
         where
-            T: CircularBufferMode
+            T: CircularBufferMode<'d>
         { 
             if raw.len() < 2*core::mem::size_of::<usize>() {
                 return Err(BufferCreateError::BufferTooSmall);
@@ -141,7 +168,7 @@ where
     }
 }
 
-impl<'d> CircularBuffer<'d, WriteOnly> {
+impl<'d> CircularBuffer<'d, Write> {
 
     /// Perform a write on the circular buffer
     ///
@@ -158,7 +185,7 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         //     The FIFO is empty if rd_idx == wr_idx.
         //     The FIFO has one byte less capacity than the data buffer length.
         let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
-        let wr_idx = self.header.inner;
+        let wr_idx = self.header.inner.0;
         // let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
 
         // the commpiler probably makes this optimization already, whatever
@@ -199,8 +226,8 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
             tx[wr_idx..new_wr_idx].copy_from_slice(&src[..n_bytes_written]);
         }
 
-        self.header.inner = new_wr_idx;
-        self.header.wr_idx.store(self.header.inner, atomic::Ordering::Release);
+        self.header.inner.0 = new_wr_idx;
+        self.header.wr_idx.store(self.header.inner.0, atomic::Ordering::Release);
         // self.header.wr_idx.store(new_wr_idx, atomic::Ordering::Release);
 
         if new_wr_idx == prev(rd_idx, dst_len)
@@ -231,7 +258,7 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
     /// readable from the complementary `ReadOnly`
     pub fn unread_bytes(&self) -> usize {
         let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
-        let wr_idx = self.header.inner;
+        let wr_idx = self.header.inner.0;
         let dst_len = self.inner.len();
 
         // the number of unread bytes in the buffer
@@ -239,7 +266,7 @@ impl<'d> CircularBuffer<'d, WriteOnly> {
         else                { dst_len + wr_idx - rd_idx }
     }
 }
-impl<'d> CircularBuffer<'d, ReadOnly> {
+impl<'d> CircularBuffer<'d, Read> {
     /// Perform a read on the circular buffer
     ///
     /// # Safety
@@ -257,22 +284,22 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
 
         let (status, new_rd_idx) = self._peek(dst);
 
-        self.header.inner = new_rd_idx;
-        self.header.rd_idx.store(self.header.inner, atomic::Ordering::Release);
+        self.header.inner.0 = new_rd_idx;
+        self.header.rd_idx.store(self.header.inner.0, atomic::Ordering::Release);
         status
     }
     fn _peek(&mut self, dst: &mut [u8]) -> (ReadStatus, usize) {
         let rx = &self.inner;
-        let rd_idx = self.header.inner;
+        let rd_idx = self.header.inner.0;
 
         // the commpiler probably makes this optimization already, whatever
         let src_len = rx.len();
         let dst_len = dst.len();
 
         let n_bytes_in_buffer = self.bytes_left_to_read();
-        if n_bytes_in_buffer == 0 { return (ReadStatus::BufferEmpty(0), rd_idx) }
-
         let max_bytes_readable = core::cmp::min(n_bytes_in_buffer, dst_len);
+        if max_bytes_readable == 0 { return (ReadStatus::BufferEmpty(0), rd_idx) }
+
         let dst = &mut dst[..max_bytes_readable]; // cut off the rest, makes index math easier
 
         let bytes_until_wrap = src_len-rd_idx;
@@ -300,9 +327,9 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
         let (status, _) = self._peek(dst);
         status
     }
-    /// The number of bytes made available to `CircularBuffer<ReadOnly>` readers of the buffer
+    /// The number of bytes made available to `CircularBuffer<Read>` readers of the buffer
     pub fn bytes_left_to_read(&self) -> usize {
-        let rd_idx = self.header.inner;
+        let rd_idx = self.header.inner.0;
         let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
 
         // range: [0,src_len)
@@ -313,34 +340,13 @@ impl<'d> CircularBuffer<'d, ReadOnly> {
 }
 
 impl<'d> CircularBuffer<'d, ReadWrite> {
-    //* these functions break the tracking of `inner`
-    //* just use `split` after creation
-    // /// Equivalent to `CircularBuffer<WriteOnly>::write`
-    // pub fn write(&mut self, src: &[u8]) -> WriteStatus {
-    //     unsafe {
-    //         core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, WriteOnly>>(self)
-    //             .write(src)
-    //     }
-    // }
-    // /// Equivalent to `CircularBuffer<WriteOnly>::reset`
-    // pub fn reset(&mut self) {
-    //     let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
-    //     self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
-    // }
-    // /// Equivalent to `CircularBuffer<ReadOnly>::read`
-    // pub fn read(&mut self, dst: &mut [u8]) -> ReadStatus {
-    //     unsafe {
-    //         core::mem::transmute::<&mut Self, &mut CircularBuffer<'d, ReadOnly>>(self)
-    //             .read(dst)
-    //     }
-    // }
     /// Split the `ReadWrite` circular buffer into dedicated
     /// `ReadOnly` and `WriteOnly` circular buffers.
     ///
     /// # Side effects:
     ///
     /// Resets the buffer. Make sure the buffer is empty if that's not what you want
-    pub fn split(self) -> (CircularBuffer<'d, ReadOnly>, CircularBuffer<'d, WriteOnly>) {
+    pub fn split(self) -> (CircularBuffer<'d, Read>, CircularBuffer<'d, Write>) {
         let inner: &mut [u8] = self.destroy();
 
         let len = inner.len();
@@ -363,8 +369,8 @@ impl<'d> CircularBuffer<'d, ReadWrite> {
         // that creation succeeded once, so re-instantiating
         // this will still work
         (
-            CircularBuffer::<ReadOnly>::new(rx).unwrap(),
-            CircularBuffer::<WriteOnly>::new(tx).unwrap()
+            CircularBuffer::<Read>::new(rx).unwrap(),
+            CircularBuffer::<Write>::new(tx).unwrap()
         )
     }
 }
@@ -408,31 +414,46 @@ mod test {
 
     #[test]
     fn destroy_equivalence() {
-        fn test<T>() where T: CircularBufferMode {
-            let mut data = [0; 64];
+        let mut data = [0; 64];
+
+        fn test<'d, T>(data: &'d mut [u8]) where T: CircularBufferMode<'d> {
             let start_len = data.len();
 
-            let buffer = CircularBuffer::<T>::new(&mut data).unwrap();
+            let buffer = CircularBuffer::<T>::new(data).unwrap();
             let len = buffer.destroy().len();
             assert_eq!(start_len, len);
         }
-        test::<ReadOnly>();
-        test::<WriteOnly>();
-        test::<ReadWrite>();
+        test::<Read>(&mut data);
+
+        data.fill(0);
+
+        test::<Write>(&mut data);
+
+        data.fill(0);
+
+        test::<ReadWrite>(&mut data);
+        
     }
     #[test]
     fn destroy_address_equivalence() {
-        fn test<T>() where T: CircularBufferMode {
-            let mut data = [0; 64];
+        let mut data = [0; 64];
+        fn test<'d, T>(data: &'d mut [u8]) where T: CircularBufferMode<'d> {
             let orig = data.as_mut_ptr();
-            let buffer = CircularBuffer::<T>::new(&mut data).unwrap();
+            let buffer = CircularBuffer::<T>::new(data).unwrap();
             let ptr = buffer.destroy().as_mut_ptr();
             assert_eq!(orig, ptr);
-        } 
+        }
+
+        test::<Read>(&mut data);
+
+        data.fill(0);
+
+        test::<Write>(&mut data);
+
+        data.fill(0);
+
+        test::<ReadWrite>(&mut data);
         
-        test::<ReadOnly>();
-        test::<WriteOnly>();
-        test::<ReadWrite>();
     }
     #[test]
     fn destroy_after_split() {

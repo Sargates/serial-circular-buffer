@@ -16,6 +16,7 @@ pub fn random_array<const N: usize>() -> [u8; N] {
 }
 
 // naive conversion, doesn't account for float imprecision away from zero
+// doesn't actually matter unless n_bytes > 2^24 or nanos > 2^24
 pub fn to_mbps(n_bytes: u128, nanos: u128) -> f64 {
     8.0 * (n_bytes as f64 * 0.000_001) / (nanos as f64 * 0.000_000_001)
 }
