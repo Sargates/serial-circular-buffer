@@ -26,22 +26,25 @@ pub fn random_parition<'d>(mut data: &'d mut [u8]) -> impl Iterator<Item=&'d mut
     let mut rng = ChaCha12Rng::from_seed([127; 32]);
 
     let mut vec: Vec<&mut [u8]> = Vec::new();
-    let mut len: Vec<u8> = Vec::new();
+    let mut stack: Vec<u8> = Vec::new();
+    stack.push(255);
 
-    'outer: loop {
-        for len in len.iter_mut() {
-            if data.len() == 0 { break 'outer; }
-            let mut len: usize = std::cmp::max(*len as usize, 1);
+    loop {
+        if !stack.is_empty() {
+            let len = stack.pop().unwrap();
+            if data.len() == 0 { break; }
+            let mut len: usize = std::cmp::max(len as usize, 1);
             if len > data.len() { len = data.len() }
 
             let (partition, new_data) = data.split_at_mut(len);
             vec.push(partition);
 
             data = new_data;
+            continue
         }
 
         for i in rng.next_u32().to_le_bytes().iter() {
-            len.push(*i);
+            stack.push(*i);
         }
     }
 

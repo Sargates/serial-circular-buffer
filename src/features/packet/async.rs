@@ -83,7 +83,7 @@ impl<'d> CircularBuffer<'d, Write> {
                 .saturating_sub(data_len)
                 .saturating_sub(HEADER_SIZE);
 
-            if required_bytes > self.inner.len() {
+            if required_bytes > self.inner.len()-1 {
                 return core::task::Poll::Ready(WriteResult::PacketTooLarge);
             }
 
