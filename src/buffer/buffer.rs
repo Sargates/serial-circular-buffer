@@ -5,6 +5,8 @@ use core::sync::atomic::AtomicUsize;
 use super::codes::*;
 use super::markers::*;
 
+use crate::debug;
+
 // ******************* Helper functions *******************
 /// Calculate the previous index in the circular buffer
 pub(crate) fn prev(i: usize, len: usize) -> usize {
@@ -198,14 +200,52 @@ impl<'d> CircularBuffer<'d, Write> {
              { WriteStatus::BufferFull(n_bytes_written) }
         else { WriteStatus::Success(n_bytes_written) }
     }
+
+    /// Blocking Async Write
+    /// 
+    /// * Warning: It is really easy to deadlock when using this.
+    ///
+    /// When polled, will work to copy the provided slice into the circular buffer.
+    /// Only returns `Ready` when the provided slice is completely written.
+    ///
+    /// # Cancel Safety and Internal State
+    ///
+    /// This method is not cancel-safe. It keeps an internal accumulator.
+    /// Requires pinning, boilerplate, or combinators like `tokio::join!`
+    /// or `embassy_futures::join::join`
+    ///
+    /// # High-Level Behavior
+    ///
+    /// When explicitly `await`'d, this future blocks until the provided buffer
+    /// is completely written. This can lead to deadlocking if the receiver
+    /// interface is never set to read the data concurrently.
+    pub async fn write_async_complete(&mut self, src: &[u8]) -> usize {
+        let mut accumulator = 0;
+        debug!("[scb::write_async_complete] beginning complete write");
+        core::future::poll_fn(move |cx| {
+            let (n_bytes, _) = self.write(&src[accumulator..]).into();
+            debug!("[scb::write_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            accumulator += n_bytes;
+
+            if accumulator == src.len() {
+                debug!("[scb::write_async_complete] successful write");
+                return core::task::Poll::Ready(accumulator);
+            }
+            cx.waker().wake_by_ref();
+            core::task::Poll::Pending
+        })
+        .await
+    }
+
     /// Reset the circular buffer by marking all data contained within it as garbage.
     /// 
     /// Does this by setting the read and write heads equal,
     /// effectively making the contained data unreadable on
     /// the other end.
     pub fn reset(&mut self) {
-        let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
-        self.header.rd_idx.store(wr_idx, atomic::Ordering::Release);
+        let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
+        self.header.wr_idx.store(rd_idx, atomic::Ordering::Release);
+        self.header.inner.0 = rd_idx;
     }
 
     /// Gets the number of "empty" bytes (writable) in the array; the maximum
@@ -252,6 +292,43 @@ impl<'d> CircularBuffer<'d, Read> {
         self.header.rd_idx.store(self.header.inner.0, atomic::Ordering::Release);
         status
     }
+
+    /// Blocking Async Read
+    /// 
+    /// * Warning: It is really easy to deadlock when using this.
+    ///
+    /// When polled, will try to read into the provided slice. Only
+    /// returns `Ready` when the provided slice is completely filled.
+    ///
+    /// # Cancel Safety and Internal State
+    ///
+    /// This method is not cancel-safe. It keeps an internal accumulator.
+    /// Requires pinning, boilerplate, or combinators like `tokio::join!`
+    /// or `embassy_futures::join::join`
+    ///
+    /// # High-Level Behavior
+    ///
+    /// When explicitly `await`'d, this future blocks until the provided buffer
+    /// is completely filled with valid data. This can lead to deadlocking if
+    /// the transmitter interface is never set write data concurrently.
+    pub async fn read_async_complete(&mut self, dst: &mut [u8]) -> usize {
+        let mut accumulator = 0;
+        debug!("[scb::read_async_complete] beginning complete read");
+        core::future::poll_fn(move |cx| {
+            let (n_bytes, _) = self.read(&mut dst[accumulator..]).into();
+            debug!("[scb::read_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            accumulator += n_bytes;
+
+            if accumulator == dst.len() {
+                debug!("[scb::read_async_complete] successful read");
+                return core::task::Poll::Ready(accumulator);
+            }
+            cx.waker().wake_by_ref();
+            core::task::Poll::Pending
+        })
+        .await
+    }
+
     fn _peek(&mut self, dst: &mut [u8]) -> (ReadStatus, usize) {
         let rx = &self.inner;
         let rd_idx = self.header.inner.0;

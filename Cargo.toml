@@ -9,6 +9,7 @@ categories = [ "no-std", "embedded" ]
 
 [dependencies]
 defmt = { version = "1.2.0", optional = true }
+embedded-io-async = { version = "0.7.0", optional = true }
 
 [dev-dependencies]
 futures = "0.3.34"
@@ -18,10 +19,12 @@ tokio = { version = "1.55.0", features = ["full"] }
 [features]
 default = []
 # `nb/defmt=0-3` is unstable, but whatever
-defmt = [ "dep:defmt" ]
+defmt = [ "dep:defmt", "embedded-io-async/defmt" ]
 packetized = []
+embedded-io-async = ["dep:embedded-io-async"]
 
 
+# ******************** Examples ********************
 [[example]]
 name = "read-write"
 
@@ -30,6 +33,10 @@ name = "async-read-write"
 
 [[example]]
 name = "packetized-manually-implemented"
+
+[[example]]
+name = "packetized-with-api"
+required-features = [ "packetized" ]
 
 [[example]]
 name = "throughput-performance"

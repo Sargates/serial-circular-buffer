@@ -12,8 +12,8 @@ impl<'d> CircularBuffer<'d, Read> {
         const WATCHDOG_THRESH: usize = 100;
         let mut watchdog: usize = 0;
         // fuckery because captured references can't be returned from a future
-        let data_buffer_size = packet.data().len();
-        let mut buf = Some(packet.data_mut());
+        let data_buffer_size = packet.parts().1.len();
+        let mut buf = Some(packet);
         core::future::poll_fn(|cx| {
             cx.waker().wake_by_ref();
 
@@ -32,9 +32,9 @@ impl<'d> CircularBuffer<'d, Read> {
             }
 
             // total bytes required to read the packet from the buffer
-            let required_bytes = P::extract_packet_length(peek_header);
+            let required_bytes = P::extract_packet_length(&peek_header);
             // total data bytes contained within the packet (excludes header and padding)
-            let data_len = P::extract_data_length(peek_header);
+            let data_len = P::extract_data_length(&peek_header);
             let padded_data_len: usize = required_bytes.saturating_sub(HEADER_SIZE);
 
             // can the provided packet fit the data in the buffer
@@ -43,14 +43,14 @@ impl<'d> CircularBuffer<'d, Read> {
             }
 
             if required_bytes > self.bytes_left_to_read() {
-                // println!("[r] not enough bytes in buffer to write into packet");
                 watchdog += 1;
                 return core::task::Poll::Pending;
             }
-            let dst = buf.take().unwrap();
-            let (header_size, _) = self.read(&mut peek_header).into();
+            let packet = buf.take().unwrap();
+            let (header, data) = packet.parts_mut();
+            let (header_size, _) = self.read(header).into();
             assert_eq!(header_size, HEADER_SIZE);
-            let (n_bytes, _) = self.read(&mut dst[..padded_data_len]).into();
+            let (n_bytes, _) = self.read(&mut data[..padded_data_len]).into();
             assert_eq!(n_bytes, padded_data_len);
             core::task::Poll::Ready(ReadResult::Success(data_len))
         })
@@ -58,6 +58,8 @@ impl<'d> CircularBuffer<'d, Read> {
     }
 }
 
+// TODO: this should cover the case where the packet we're trying to write is too large for the buffer.
+//       right now it just loops and throws `WatchdogTimeout`
 impl<'d> CircularBuffer<'d, Write> {
     pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &'b P) -> WriteResult
     where
@@ -71,32 +73,36 @@ impl<'d> CircularBuffer<'d, Write> {
 
             // threshold to avoid deadlocking whenever desynchronizations occurs
             if watchdog >= WATCHDOG_THRESH {
-                // println!("[w] watchdog");
                 return core::task::Poll::Ready(WriteResult::WatchdogTimeout);
             }
 
-            let header = packet.header();
-            let data = packet.data();
+            let (header, data) = packet.parts();
             let required_bytes: usize = P::extract_packet_length(header);
             let data_len: usize = P::extract_data_length(header);
             let n_padding = required_bytes
                 .saturating_sub(data_len)
                 .saturating_sub(HEADER_SIZE);
 
+            if required_bytes > self.inner.len() {
+                return core::task::Poll::Ready(WriteResult::PacketTooLarge);
+            }
+
+
             if required_bytes > self.empty_space() {
-                // println!("[w] not enough space in buffer to write packet");
                 watchdog += 1;
                 return core::task::Poll::Pending;
             }
 
-            let padding: [u8; 4] = [0; 4];
-            let _ = self.write(&header);
+            // 8-byte padding maximum
+            let padding: [u8; 8] = [0; 8];
+            assert!(n_padding < 8);
+
+            let _ = self.write(header);
             let (n_bytes, _) = self.write(data).into();
             assert_eq!(n_bytes, data.len());
             if n_padding != 0 {
                 let (_, _) = self.write(&padding[..n_padding]).into();
             }
-            // println!("[w] packet written");
             core::task::Poll::Ready(WriteResult::Success(required_bytes))
         })
         .await

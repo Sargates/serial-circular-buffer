@@ -8,6 +8,8 @@ pub mod codes {
     pub use super::return_codes::*;
 }
 
+pub(crate) mod macros;
+
 #[cfg(test)]
 mod tests;
 
