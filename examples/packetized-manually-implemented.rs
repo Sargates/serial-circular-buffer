@@ -30,7 +30,7 @@ async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, Read>, dst: &
     core::future::poll_fn(|cx| {
         cx.waker().wake_by_ref();
         let mut peek_buf: [u8; 2] = [0; 2];
-        let (bytes_read, need_more_reads) = reader.peek(&mut peek_buf).into();
+        let (bytes_read, need_more_reads) = reader.peek(&mut peek_buf).into_pair();
         // threshold to avoid deadlocking whenever desynchronizations occurs
         if watchdog >= WATCHDOG_THRESH {
             // println!("[r] watchdog");
@@ -63,7 +63,7 @@ async fn read_packet_async<'d, 'b>(reader: &mut CircularBuffer<'d, Read>, dst: &
         }
 
         let dst = buf.take().unwrap();
-        let (n_bytes, _) = reader.read(&mut dst[..required_bytes]).into();
+        let (n_bytes, _) = reader.read(&mut dst[..required_bytes]).into_pair();
         assert_eq!(n_bytes, required_bytes);
         core::task::Poll::Ready(ReadResult::Success(&mut dst[..required_bytes]))
     })
@@ -101,7 +101,7 @@ async fn write_packet_async<'d>(writer: &mut CircularBuffer<'d, Write>, packet: 
             return core::task::Poll::Pending;
         }
 
-        let (n_bytes, _) = writer.write(packet).into();
+        let (n_bytes, _) = writer.write(packet).into_pair();
         assert_eq!(n_bytes, required_bytes);
         // println!("[w] packet written");
         core::task::Poll::Ready(WriteResult::Success(required_bytes))

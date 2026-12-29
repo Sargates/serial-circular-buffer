@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 use core::sync::atomic;
 use core::sync::atomic::AtomicUsize;
 
-use super::codes::*;
+use super::errors::*;
 use super::markers::*;
 
 use crate::debug;
@@ -276,7 +276,7 @@ impl<'d> CircularBuffer<'d, Read> {
     /// The current implementation can't fail (bar any missing unit tests)
     /// so the return type is `Result<ReadStatus, !>`, which can safely
     /// have `.unwrap()` called
-    pub fn read(&mut self, dst: &mut [u8]) -> ReadStatus {
+    pub fn read(&mut self, dst: &mut [u8]) -> Result<usize, ReadError> {
         //* From Zephyr's ICMsg spec, basic circular buffer impl
         //* src: https://docs.zephyrproject.org/latest/services/ipc/ipc_service/backends/ipc_service_icmsg.html#bonding
         // This is usual FIFO with a circular buffer:
@@ -313,7 +313,7 @@ impl<'d> CircularBuffer<'d, Read> {
         let mut accumulator = 0;
         debug!("[scb::read_async_complete] beginning complete read");
         core::future::poll_fn(move |cx| {
-            let (n_bytes, _) = self.read(&mut dst[accumulator..]).into();
+            let (n_bytes, _) = self.read(&mut dst[accumulator..]).into_pair();
             debug!("[scb::read_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 
@@ -327,7 +327,7 @@ impl<'d> CircularBuffer<'d, Read> {
         .await
     }
 
-    fn _peek(&mut self, dst: &mut [u8]) -> (ReadStatus, usize) {
+    fn _peek(&mut self, dst: &mut [u8]) -> (Result<usize, ReadError>, usize) {
         let rx = &self.inner;
         let rd_idx = self.header.inner.0;
 
@@ -337,7 +337,7 @@ impl<'d> CircularBuffer<'d, Read> {
 
         let n_bytes_in_buffer = self.bytes_left_to_read();
         let max_bytes_readable = core::cmp::min(n_bytes_in_buffer, dst_len);
-        if max_bytes_readable == 0 { return (ReadStatus::BufferEmpty(0), rd_idx) }
+        if max_bytes_readable == 0 { return (Ok(0), rd_idx) }
 
         let dst = &mut dst[..max_bytes_readable]; // cut off the rest, makes index math easier
 
@@ -354,15 +354,15 @@ impl<'d> CircularBuffer<'d, Read> {
 
         // were we clamped?
         let status = if n_bytes_in_buffer > dst_len
-             { ReadStatus::BufferNotEmpty(max_bytes_readable) }
-        else { ReadStatus::BufferEmpty(max_bytes_readable) };
+             { Err(ReadError::IncompleteRead(max_bytes_readable)) }
+        else { Ok(max_bytes_readable) };
 
         (status, new_rd_idx)
     }
     /// Peek at the data in the buffer
     ///
     /// Does not increment the read head `rd_idx`. Otherwise equivalent to `read`
-    pub fn peek(&mut self, dst: &mut [u8]) -> ReadStatus {
+    pub fn peek(&mut self, dst: &mut [u8]) -> Result<usize, ReadError> {
         let (status, _) = self._peek(dst);
         status
     }

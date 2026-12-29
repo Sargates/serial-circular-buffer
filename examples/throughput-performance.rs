@@ -12,7 +12,7 @@ async fn read_async<'d>(reader: &mut CircularBuffer<'d, Read>, dst: &mut [u8]) -
     let mut accumulator = 0;
     core::future::poll_fn(move |cx| {
         // println!("[r] accumulator = {}", accumulator);
-        let (n_bytes, _) = reader.read(&mut dst[accumulator..]).into();
+        let (n_bytes, _) = reader.read(&mut dst[accumulator..]).into_pair();
         accumulator += n_bytes;
 
         if accumulator == dst.len() {
@@ -28,7 +28,7 @@ async fn write_async<'d>(writer: &mut CircularBuffer<'d, Write>, src: &[u8]) -> 
     let mut accumulator = 0;
     core::future::poll_fn(move |cx| {
         // println!("[w] accumulator = {}", accumulator);
-        let (n_bytes, _) = writer.write(&src[accumulator..]).into();
+        let (n_bytes, _) = writer.write(&src[accumulator..]).into_pair();
         accumulator += n_bytes;
 
         if accumulator == src.len() {

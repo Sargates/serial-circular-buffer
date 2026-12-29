@@ -1,4 +1,5 @@
 use super::*;
+use crate::errors::IntoPair;
 use super::markers::*;
 
 #[test]
@@ -25,11 +26,11 @@ fn read_write_split() {
 
     let (mut rx, mut tx) = buffer.split();
 
-    let (bytes_written, _) = tx.write(&MESSAGE).into();
+    let (bytes_written, _) = tx.write(&MESSAGE).into_pair();
     assert_eq!(4usize, bytes_written);
 
     let mut receiver = [0; 8];
-    let (bytes_read, _) = rx.read(&mut receiver).into();
+    let (bytes_read, _) = rx.read(&mut receiver).into_pair();
     assert_eq!(4usize, bytes_read);
     assert_eq!(receiver[..bytes_read], MESSAGE);
 }

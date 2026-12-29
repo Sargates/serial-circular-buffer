@@ -1,6 +1,7 @@
 #![cfg(feature = "packetized")]
 
 use crate::*;
+use crate::errors::IntoPair;
 use crate::packet::*;
 
 impl<'d> CircularBuffer<'d, Read> {
@@ -18,7 +19,7 @@ impl<'d> CircularBuffer<'d, Read> {
             cx.waker().wake_by_ref();
 
             let mut peek_header: [u8; HEADER_SIZE] = [0; HEADER_SIZE];
-            let (bytes_read, need_more_reads) = self.peek(&mut peek_header).into();
+            let (bytes_read, need_more_reads) = self.peek(&mut peek_header).into_pair();
 
             // threshold to avoid deadlocking whenever desynchronizations occurs
             if watchdog >= WATCHDOG_THRESH {
@@ -48,9 +49,9 @@ impl<'d> CircularBuffer<'d, Read> {
             }
             let packet = buf.take().unwrap();
             let (header, data) = packet.parts_mut();
-            let (header_size, _) = self.read(header).into();
+            let (header_size, _) = self.read(header).into_pair();
             assert_eq!(header_size, HEADER_SIZE);
-            let (n_bytes, _) = self.read(&mut data[..padded_data_len]).into();
+            let (n_bytes, _) = self.read(&mut data[..padded_data_len]).into_pair();
             assert_eq!(n_bytes, padded_data_len);
             core::task::Poll::Ready(ReadResult::Success(data_len))
         })
@@ -98,10 +99,10 @@ impl<'d> CircularBuffer<'d, Write> {
             assert!(n_padding < 8);
 
             let _ = self.write(header);
-            let (n_bytes, _) = self.write(data).into();
+            let (n_bytes, _) = self.write(data).into_pair();
             assert_eq!(n_bytes, data.len());
             if n_padding != 0 {
-                let (_, _) = self.write(&padding[..n_padding]).into();
+                let (_, _) = self.write(&padding[..n_padding]).into_pair();
             }
             core::task::Poll::Ready(WriteResult::Success(required_bytes))
         })

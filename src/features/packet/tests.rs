@@ -9,6 +9,10 @@ struct ExamplePacket<'d> {
     data: &'d mut [u8]
 }
 impl<'d> ExamplePacket<'d> {
+    fn new(data: &'d mut[u8]) -> Self {
+        Self { header: [0; 4], data }
+            .compute_header()
+    }
     pub fn compute_header(mut self) -> Self {
         let len = self.data.len();
         let data_len = (len as u16).to_be_bytes();
@@ -29,18 +33,6 @@ impl<'d> ExamplePacket<'d> {
 /// 
 /// so we calculate how many bytes the buffer needs to have available
 impl<'d> Packet<'d, 4> for ExamplePacket<'d> {
-    fn new(data: &'d mut[u8]) -> Self {
-        Self { header: [0; 4], data }
-            .compute_header()
-    }
-    fn parts<'b>(&'b self) -> (&'b [u8; 4], &'b [u8]) {
-        (&self.header, &*self.data)
-    }
-
-    fn parts_mut<'b>(&'b mut self) -> (&'b mut [u8; 4], &'b mut [u8]) {
-        (&mut self.header, self.data)
-    }
-
     fn extract_packet_length(header: &[u8; 4]) -> usize {
         u16::from_be_bytes(*header.first_chunk::<2>().unwrap()) as usize
     }
@@ -48,8 +40,20 @@ impl<'d> Packet<'d, 4> for ExamplePacket<'d> {
     fn extract_data_length(header: &[u8; 4]) -> usize {
         u16::from_be_bytes(*header.last_chunk::<2>().unwrap()) as usize
     }
-
 }
+
+impl<'d> PacketTx<'d, 4> for ExamplePacket<'d> {
+    fn parts<'b>(&'b self) -> (&'b [u8; 4], &'b [u8]) {
+        (&self.header, &*self.data)
+    }
+}
+
+impl<'d> PacketRx<'d, 4> for ExamplePacket<'d> {
+    fn parts_mut<'b>(&'b mut self) -> (&'b mut [u8; 4], &'b mut [u8]) {
+        (&mut self.header, self.data)
+    }
+}
+
 
 async fn write_result_too_large<'d>(_rx: &mut CircularBuffer<'d, Read>, tx: &mut CircularBuffer<'d, Write>) {
     let mut message_data = [64; 64];

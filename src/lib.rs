@@ -2,11 +2,12 @@
 
 mod buffer;
 pub use buffer::{CircularBuffer, markers, errors};
-pub use buffer::errors::{ReadError, WriteError};
+pub use buffer::errors::{ReadError, WriteError, IntoPair};
 pub use markers::{Read, Write, ReadWrite};
 
 mod features;
 
+#[allow(unused)]
 pub use features::*;
 
 #[cfg(target_pointer_width = "64")]

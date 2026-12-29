@@ -19,7 +19,7 @@ tokio = { version = "1.55.0", features = ["full"] }
 [features]
 default = []
 # `nb/defmt=0-3` is unstable, but whatever
-defmt = [ "dep:defmt", "embedded-io-async/defmt" ]
+defmt = [ "dep:defmt", "embedded-io-async?/defmt" ]
 packetized = []
 embedded-io-async = ["dep:embedded-io-async"]
 

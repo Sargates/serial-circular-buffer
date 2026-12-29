@@ -29,14 +29,14 @@ fn main() {
     
     loop {
         // read stage
-        let (bytes_read, _) = rx.read(&mut intermediate).into();
+        let (bytes_read, _) = rx.read(&mut intermediate).into_pair();
         receiver[progress.0..progress.0+bytes_read].copy_from_slice(&intermediate[..bytes_read]);
         progress.0 += bytes_read;
 
         // write stage
         // condition needed to ensure we don't panic from index-out-of-bounds
         if progress.1 < N {
-            let (bytes_written, _) = tx.write(&message[progress.1..]).into();
+            let (bytes_written, _) = tx.write(&message[progress.1..]).into_pair();
             progress.1 += bytes_written;
         }
 
