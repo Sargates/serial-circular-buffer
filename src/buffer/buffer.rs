@@ -138,12 +138,8 @@ impl<'d> CircularBuffer<'d, Write> {
 
     /// Perform a write on the circular buffer
     ///
-    /// # Safety
-    ///
-    /// The current implementation can't fail (bar any missing unit tests)
-    /// so the return type is `Result<ReadStatus, !>`, which can safely
-    /// have `.unwrap()` called
-    pub fn write(&mut self, src: &[u8]) -> WriteStatus {
+    /// This function cannot fail and so 
+    pub fn write(&mut self, src: &[u8]) -> Result<usize, WriteError> {
         //* From Zephyr's ICMsg spec, basic circular buffer impl
         //* src: https://docs.zephyrproject.org/latest/services/ipc/ipc_service/backends/ipc_service_icmsg.html#bonding
         // This is usual FIFO with a circular buffer:
@@ -158,10 +154,12 @@ impl<'d> CircularBuffer<'d, Write> {
         let src_len = src.len();
         let dst_len = self.inner.len();
 
+        if src_len == 0 { return Ok(0) }
+
         // the most bytes that *could* be written in this operation
         let maximum_bytes_writable = core::cmp::min(self.empty_space(), src_len);
         // performance optimization to return early
-        if maximum_bytes_writable == 0 { return WriteStatus::BufferFull(0) }
+        if maximum_bytes_writable == 0 { return Err(WriteError::IncompleteWrite(0)) }
 
         // the number of unread bytes in the buffer
         let unread_data = self.unread_bytes();
@@ -197,8 +195,8 @@ impl<'d> CircularBuffer<'d, Write> {
         // self.header.wr_idx.store(new_wr_idx, atomic::Ordering::Release);
 
         if new_wr_idx == prev(rd_idx, dst_len)
-             { WriteStatus::BufferFull(n_bytes_written) }
-        else { WriteStatus::Success(n_bytes_written) }
+             { Err(WriteError::IncompleteWrite(n_bytes_written)) }
+        else { Ok(n_bytes_written) }
     }
 
     /// Blocking Async Write
@@ -223,7 +221,7 @@ impl<'d> CircularBuffer<'d, Write> {
         let mut accumulator = 0;
         debug!("[scb::write_async_complete] beginning complete write");
         core::future::poll_fn(move |cx| {
-            let (n_bytes, _) = self.write(&src[accumulator..]).into();
+            let (n_bytes, _) = self.write(&src[accumulator..]).into_pair();
             debug!("[scb::write_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 

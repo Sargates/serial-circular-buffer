@@ -1,8 +1,8 @@
 #![no_std]
 
 mod buffer;
-pub use buffer::{CircularBuffer, markers, codes as buffer_codes};
-pub use buffer::codes::{ReadStatus, WriteStatus};
+pub use buffer::{CircularBuffer, markers, errors};
+pub use buffer::errors::{ReadError, WriteError};
 pub use markers::{Read, Write, ReadWrite};
 
 mod features;
