@@ -6,13 +6,13 @@ use crate::packet::*;
 impl<'d> CircularBuffer<'d, Read> {
     pub async fn read_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &mut P) -> ReadResult<usize>
     where
-        P: Packet<'b, HEADER_SIZE>,
+        P: Packet<'b, HEADER_SIZE> + PacketRx<'b, HEADER_SIZE>,
         'd: 'b,
     {
         const WATCHDOG_THRESH: usize = 100;
         let mut watchdog: usize = 0;
         // fuckery because captured references can't be returned from a future
-        let data_buffer_size = packet.parts().1.len();
+        let data_buffer_size = packet.parts_mut().1.len();
         let mut buf = Some(packet);
         core::future::poll_fn(|cx| {
             cx.waker().wake_by_ref();
@@ -63,7 +63,7 @@ impl<'d> CircularBuffer<'d, Read> {
 impl<'d> CircularBuffer<'d, Write> {
     pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &'b P) -> WriteResult
     where
-        P: Packet<'b, HEADER_SIZE>,
+        P: Packet<'b, HEADER_SIZE> + PacketTx<'b, HEADER_SIZE>,
         'd :'b
     {
         const WATCHDOG_THRESH: usize = 100;

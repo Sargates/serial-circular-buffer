@@ -5,7 +5,7 @@
 //! `CircularBuffer<Read>`.
 
 use scb::*;
-use scb::packet::{self as scb_packet, Packet};
+use scb::packet::{self as scb_packet, Packet, PacketRx, PacketTx};
 use shared::{random_array, random_parition};
 
 struct ExamplePacket<'d> {
@@ -37,14 +37,6 @@ impl<'d> ExamplePacket<'d> {
 /// 
 /// so we calculate how many bytes the buffer needs to have available
 impl<'d> Packet<'d, 4> for ExamplePacket<'d> {
-    fn parts<'b>(&'b self) -> (&'b [u8; 4], &'b [u8]) {
-        (&self.header, &*self.data)
-    }
-
-    fn parts_mut<'b>(&'b mut self) -> (&'b mut [u8; 4], &'b mut [u8]) {
-        (&mut self.header, self.data)
-    }
-
     fn extract_packet_length(header: &[u8; 4]) -> usize {
         u16::from_be_bytes(*header.first_chunk::<2>().unwrap()) as usize
     }
@@ -52,8 +44,18 @@ impl<'d> Packet<'d, 4> for ExamplePacket<'d> {
     fn extract_data_length(header: &[u8; 4]) -> usize {
         u16::from_be_bytes(*header.last_chunk::<2>().unwrap()) as usize
     }
-
 }
+impl<'d> PacketRx<'d, 4> for ExamplePacket<'d> {
+    fn parts_mut<'b>(&'b mut self) -> (&'b mut [u8; 4], &'b mut [u8]) {
+        (&mut self.header, self.data)
+    }
+}
+impl<'d> PacketTx<'d, 4> for ExamplePacket<'d> {
+    fn parts<'b>(&'b self) -> (&'b [u8; 4], &'b [u8]) {
+        (&self.header, &*self.data)
+    }
+}
+
 
 #[tokio::main]
 async fn main() {
