@@ -13,6 +13,10 @@ struct ExamplePacket<'d> {
     data: &'d mut [u8]
 }
 impl<'d> ExamplePacket<'d> {
+    fn new(data: &'d mut[u8]) -> Self {
+        Self { header: [0; 4], data }
+            .compute_header()
+    }
     pub fn compute_header(mut self) -> Self {
         let len = self.data.len();
         let data_len = (len as u16).to_be_bytes();
@@ -33,10 +37,6 @@ impl<'d> ExamplePacket<'d> {
 /// 
 /// so we calculate how many bytes the buffer needs to have available
 impl<'d> Packet<'d, 4> for ExamplePacket<'d> {
-    fn new(data: &'d mut[u8]) -> Self {
-        Self { header: [0; 4], data }
-            .compute_header()
-    }
     fn parts<'b>(&'b self) -> (&'b [u8; 4], &'b [u8]) {
         (&self.header, &*self.data)
     }

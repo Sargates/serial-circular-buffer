@@ -2,9 +2,6 @@
 // tracking issue: https://github.com/rust-lang/rust/issues/76560
 /// Trait to allow sending packets over the circular buffer.
 pub trait Packet<'d, const HEADER_SIZE: usize> {
-    /// Creates a new packet from a buffer.
-    fn new(data: &'d mut[u8]) -> Self;
-
     /// Returns a tuple of the header and data slices.
     fn parts<'b>(&'b self) -> (&'b [u8; HEADER_SIZE], &'b [u8]);
 
