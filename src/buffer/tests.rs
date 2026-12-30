@@ -82,7 +82,7 @@ fn destroy_address_equivalence() {
 fn destroy_after_split() {
     // read-write buffer
     let mut data = [0u8; 64];
-    for i in 0..64 { data[i] = i as u8; }
+    for i in 0..63 { data[i] = i as u8; }
 
     // simulate the process of zeroing the first `2*sizeof(usize)`
     let mut matching = data.clone();

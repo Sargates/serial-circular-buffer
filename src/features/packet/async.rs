@@ -5,7 +5,7 @@ use crate::errors::IntoPair;
 use crate::packet::*;
 
 impl<'d> CircularBuffer<'d, Read> {
-    pub async fn read_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &mut P) -> ReadResult<usize>
+    pub async fn read_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &mut P) -> Result<usize, PacketReadError>
     where
         P: Packet<'b, HEADER_SIZE> + PacketRx<'b, HEADER_SIZE>,
         'd: 'b,
@@ -23,7 +23,7 @@ impl<'d> CircularBuffer<'d, Read> {
 
             // threshold to avoid deadlocking whenever desynchronizations occurs
             if watchdog >= WATCHDOG_THRESH {
-                return core::task::Poll::Ready(ReadResult::WatchdogTimeout);
+                return core::task::Poll::Ready(Err(PacketReadError::WatchdogTimeout));
             }
 
             // status code if there's nothing in the buffer to read
@@ -40,7 +40,7 @@ impl<'d> CircularBuffer<'d, Read> {
 
             // can the provided packet fit the data in the buffer
             if padded_data_len > data_buffer_size {
-                return core::task::Poll::Ready(ReadResult::ProvidedDstTooSmall);
+                return core::task::Poll::Ready(Err(PacketReadError::ProvidedDstTooSmall));
             }
 
             if required_bytes > self.bytes_left_to_read() {
@@ -53,7 +53,7 @@ impl<'d> CircularBuffer<'d, Read> {
             assert_eq!(header_size, HEADER_SIZE);
             let (n_bytes, _) = self.read(&mut data[..padded_data_len]).into_pair();
             assert_eq!(n_bytes, padded_data_len);
-            core::task::Poll::Ready(ReadResult::Success(data_len))
+            core::task::Poll::Ready(Ok(data_len))
         })
         .await
     }
@@ -62,7 +62,7 @@ impl<'d> CircularBuffer<'d, Read> {
 // TODO: this should cover the case where the packet we're trying to write is too large for the buffer.
 //       right now it just loops and throws `WatchdogTimeout`
 impl<'d> CircularBuffer<'d, Write> {
-    pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &'b P) -> WriteResult
+    pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &'b P) -> Result<usize, PacketWriteError>
     where
         P: Packet<'b, HEADER_SIZE> + PacketTx<'b, HEADER_SIZE>,
         'd :'b
@@ -74,7 +74,7 @@ impl<'d> CircularBuffer<'d, Write> {
 
             // threshold to avoid deadlocking whenever desynchronizations occurs
             if watchdog >= WATCHDOG_THRESH {
-                return core::task::Poll::Ready(WriteResult::WatchdogTimeout);
+                return core::task::Poll::Ready(Err(PacketWriteError::WatchdogTimeout));
             }
 
             let (header, data) = packet.parts();
@@ -85,7 +85,7 @@ impl<'d> CircularBuffer<'d, Write> {
                 .saturating_sub(HEADER_SIZE);
 
             if required_bytes > self.inner.len()-1 {
-                return core::task::Poll::Ready(WriteResult::PacketTooLarge);
+                return core::task::Poll::Ready(Err(PacketWriteError::PacketTooLarge));
             }
 
 
@@ -104,7 +104,7 @@ impl<'d> CircularBuffer<'d, Write> {
             if n_padding != 0 {
                 let (_, _) = self.write(&padding[..n_padding]).into_pair();
             }
-            core::task::Poll::Ready(WriteResult::Success(required_bytes))
+            core::task::Poll::Ready(Ok(required_bytes))
         })
         .await
     }

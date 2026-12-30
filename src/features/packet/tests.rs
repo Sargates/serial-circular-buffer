@@ -59,7 +59,7 @@ async fn write_result_too_large<'d>(_rx: &mut CircularBuffer<'d, Read>, tx: &mut
     let mut message_data = [64; 64];
     let message = ExamplePacket::new(&mut message_data);
 
-    core::assert_matches!(tx.write_packet_async(&message).await, WriteResult::PacketTooLarge);
+    core::assert_matches!(tx.write_packet_async(&message).await, Err(PacketWriteError::PacketTooLarge));
 }
 
 async fn write_result_watchdog<'d>(_rx: &mut CircularBuffer<'d, Read>, tx: &mut CircularBuffer<'d, Write>) {
@@ -67,10 +67,10 @@ async fn write_result_watchdog<'d>(_rx: &mut CircularBuffer<'d, Read>, tx: &mut 
     let message = ExamplePacket::new(&mut message_data);
 
     // write the packet once
-    core::assert_matches!(tx.write_packet_async(&message).await, WriteResult::Success(_));
+    core::assert_matches!(tx.write_packet_async(&message).await, Ok(_));
 
     // write the packet again without ever reading from `rx`
-    core::assert_matches!(tx.write_packet_async(&message).await, WriteResult::WatchdogTimeout);
+    core::assert_matches!(tx.write_packet_async(&message).await, Err(PacketWriteError::WatchdogTimeout));
 }
 
 async fn read_result_too_small<'d>(rx: &mut CircularBuffer<'d, Read>, tx: &mut CircularBuffer<'d, Write>) {
@@ -81,10 +81,10 @@ async fn read_result_too_small<'d>(rx: &mut CircularBuffer<'d, Read>, tx: &mut C
     let mut receiver = ExamplePacket::new(&mut small_receiver);
 
     // write a packet, read it back
-    core::assert_matches!(tx.write_packet_async(&message).await, WriteResult::Success(_));
+    core::assert_matches!(tx.write_packet_async(&message).await, Ok(_));
 
     // write the packet again without ever reading from `rx`
-    core::assert_matches!(rx.read_packet_async(&mut receiver).await, ReadResult::ProvidedDstTooSmall);
+    core::assert_matches!(rx.read_packet_async(&mut receiver).await, Err(PacketReadError::ProvidedDstTooSmall));
 }
 
 async fn read_result_watchdog<'d>(rx: &mut CircularBuffer<'d, Read>, tx: &mut CircularBuffer<'d, Write>) {
@@ -96,12 +96,12 @@ async fn read_result_watchdog<'d>(rx: &mut CircularBuffer<'d, Read>, tx: &mut Ci
     let mut receiver = ExamplePacket::new(&mut receiver_data);
     
     // write the packet once
-    core::assert_matches!(tx.write_packet_async(&message).await, WriteResult::Success(_));
+    core::assert_matches!(tx.write_packet_async(&message).await, Ok(_));
     // read the packet back,
-    core::assert_matches!(rx.read_packet_async(&mut receiver).await, ReadResult::Success(_));
+    core::assert_matches!(rx.read_packet_async(&mut receiver).await, Ok(_));
 
     // try to read another packet that doesn't exist
-    core::assert_matches!(rx.read_packet_async(&mut receiver).await, ReadResult::WatchdogTimeout);
+    core::assert_matches!(rx.read_packet_async(&mut receiver).await, Err(PacketReadError::WatchdogTimeout));
 }
 
 

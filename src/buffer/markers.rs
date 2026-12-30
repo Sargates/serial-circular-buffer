@@ -19,7 +19,7 @@ pub struct ReadWrite;
 pub trait Duplex<'d> {
     fn from_raw(rd_idx: &'d AtomicUsize, wr_idx: &'d AtomicUsize) -> Self;
 }
-pub trait CircularBufferMode<'d> { type Mode: Duplex<'d>; }
+pub trait CircularBufferMode<'d>              { type Mode: Duplex<'d>; }
 impl<'d> CircularBufferMode<'d> for Read      { type Mode = HalfDuplex<'d, Read>; }
 impl<'d> CircularBufferMode<'d> for Write     { type Mode = HalfDuplex<'d, Write>; }
 // this having `Mode = HalfDuplex<'d, Write>` is just to make the type system
@@ -42,3 +42,14 @@ impl<'d> Duplex<'d> for HalfDuplex<'d, Write> {
     }
 }
 
+
+// pub enum ZeroOnInit {
+//     ReadIndex,
+//     WriteIndex,
+//     Both
+// }
+//
+// pub trait CircularBufferMode<'d>              { const ZERO_ON_INIT: ZeroOnInit; }
+// impl<'d> CircularBufferMode<'d> for Read      { const ZERO_ON_INIT: ZeroOnInit = ZeroOnInit::WriteIndex; }
+// impl<'d> CircularBufferMode<'d> for Write     { const ZERO_ON_INIT: ZeroOnInit = ZeroOnInit::WriteIndex; }
+// impl<'d> CircularBufferMode<'d> for ReadWrite { const ZERO_ON_INIT: ZeroOnInit = ZeroOnInit::Both; }

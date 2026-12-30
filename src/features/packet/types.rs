@@ -30,7 +30,7 @@ pub trait PacketTx<'d, const HEADER_SIZE: usize>: Packet<'d, HEADER_SIZE> {
 
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug)]
-pub enum ReadResult<T> {
+pub enum PacketReadError {
     /// Intended to give feed back to systems where the maximum size of a
     /// packet cannot be known.
     ProvidedDstTooSmall,
@@ -38,13 +38,11 @@ pub enum ReadResult<T> {
     /// This condition is tracked via internal state within the future, it is
     /// not cancel-safe
     WatchdogTimeout,
-    /// Self-explanatory
-    Success(T)
 }
 
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug)]
-pub enum WriteResult {
+pub enum PacketWriteError {
     /// Signifies that the packet trying to be written
     /// is too large to fit in the buffer
     PacketTooLarge,
@@ -52,6 +50,4 @@ pub enum WriteResult {
     /// row. This condition is tracked via internal state within the future, it
     /// is not cancel-safe
     WatchdogTimeout,
-    /// Self-explanatory
-    Success(usize)
 }

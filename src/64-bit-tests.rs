@@ -231,11 +231,9 @@ fn write_while_full() {
     let mut buffer = make_writeable(&mut dst.0);
 
     let (bytes_written, is_full) = buffer.write(&src).into_pair();
-    // let post = buffer.dump();
 
     assert!(is_full);
     assert_eq!(bytes_written, 15);
-    // assert_eq!(post.3, [32, 32, 32, 32, 32, 5, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
 
     let garb = [1];
     let (bytes_written, is_full) = buffer.write(&garb).into_pair();
@@ -250,11 +248,9 @@ fn write_empty_while_full() {
     let mut buffer = make_writeable(&mut dst.0);
 
     let (bytes_written, is_full) = buffer.write(&src).into_pair();
-    // let post = buffer.dump();
 
     assert!(is_full);
     assert_eq!(bytes_written, 15);
-    // assert_eq!(post.3, [32, 32, 32, 32, 32, 5, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32] as [u8; 16]);
 
     let garb = [];
     let (bytes_written, is_full) = buffer.write(&garb).into_pair();

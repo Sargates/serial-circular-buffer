@@ -27,11 +27,11 @@ I'm not guaranteeing that; I haven't bothered testing it on an OS.
 Run tests with your target (or relevant equivalent on Windows)
 ```bash
 # 32-bit
-cargo test --target i686-unknown-linux-gnu
+cargo test --target i686-unknown-linux-gnu --all-features
 ```
 ```bash
 # 64-bit
-cargo test --target x86_64-unknown-linux-gnu
+cargo test --target x86_64-unknown-linux-gnu --all-features
 ```
 
 ### Issues

@@ -21,6 +21,13 @@ pub(crate) fn next(i: usize, len: usize) -> usize {
 
 // ******************* Circular Buffer *******************
 /// Represents the first 8 bytes of the TX and RX buffers as atomic `u32`s.
+//* From Zephyr's ICMsg spec, basic circular buffer impl
+//* src: https://docs.zephyrproject.org/latest/services/ipc/ipc_service/backends/ipc_service_icmsg.html#bonding
+// This is usual FIFO with a circular buffer:
+//     The Indexes (rd_idx and wr_idx) are wrapped around when they reach the end of the data buffer.
+//     The FIFO is empty if rd_idx == wr_idx.
+//     The FIFO has one byte less capacity than the data buffer length.
+
 pub(crate) struct CircBufferHeader<'d, T>
 where
     T: CircularBufferMode<'d>
@@ -44,6 +51,17 @@ where
         // these indices
         let inner = T::Mode::from_raw(rd_idx, wr_idx);
         Self { rd_idx, wr_idx, inner, _mode: PhantomData }
+
+        //* for non, internal tracking
+        // match T::ZERO_ON_INIT {
+        //     ZeroOnInit::ReadIndex  => rd_idx.store(0, atomic::Ordering::Release),
+        //     ZeroOnInit::WriteIndex => wr_idx.store(0, atomic::Ordering::Release),
+        //     ZeroOnInit::Both       => {
+        //         rd_idx.store(0, atomic::Ordering::Release);
+        //         wr_idx.store(0, atomic::Ordering::Release);
+        //     },
+        // }
+        // Self { rd_idx, wr_idx, _mode: PhantomData }
     }
 }
 
@@ -217,16 +235,16 @@ impl<'d> CircularBuffer<'d, Write> {
     /// When explicitly `await`'d, this future blocks until the provided buffer
     /// is completely written. This can lead to deadlocking if the receiver
     /// interface is never set to read the data concurrently.
-    pub async fn write_async_complete(&mut self, src: &[u8]) -> usize {
+    pub async fn write_async_exact(&mut self, src: &[u8]) -> usize {
         let mut accumulator = 0;
-        debug!("[scb::write_async_complete] beginning complete write");
+        debug!("[scb::write_async_exact] beginning exact write");
         core::future::poll_fn(move |cx| {
             let (n_bytes, _) = self.write(&src[accumulator..]).into_pair();
-            debug!("[scb::write_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            debug!("[scb::write_async_exact] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 
             if accumulator == src.len() {
-                debug!("[scb::write_async_complete] successful write");
+                debug!("[scb::write_async_exact] successful write");
                 return core::task::Poll::Ready(accumulator);
             }
             cx.waker().wake_by_ref();
@@ -277,13 +295,6 @@ impl<'d> CircularBuffer<'d, Read> {
     /// so the return type is `Result<ReadStatus, !>`, which can safely
     /// have `.unwrap()` called
     pub fn read(&mut self, dst: &mut [u8]) -> Result<usize, ReadError> {
-        //* From Zephyr's ICMsg spec, basic circular buffer impl
-        //* src: https://docs.zephyrproject.org/latest/services/ipc/ipc_service/backends/ipc_service_icmsg.html#bonding
-        // This is usual FIFO with a circular buffer:
-        //     The Indexes (rd_idx and wr_idx) are wrapped around when they reach the end of the data buffer.
-        //     The FIFO is empty if rd_idx == wr_idx.
-        //     The FIFO has one byte less capacity than the data buffer length.
-
         let (status, new_rd_idx) = self._peek(dst);
 
         self.header.inner.0 = new_rd_idx;
@@ -309,16 +320,16 @@ impl<'d> CircularBuffer<'d, Read> {
     /// When explicitly `await`'d, this future blocks until the provided buffer
     /// is completely filled with valid data. This can lead to deadlocking if
     /// the transmitter interface is never set write data concurrently.
-    pub async fn read_async_complete(&mut self, dst: &mut [u8]) -> usize {
+    pub async fn read_async_exact(&mut self, dst: &mut [u8]) -> usize {
         let mut accumulator = 0;
-        debug!("[scb::read_async_complete] beginning complete read");
+        debug!("[scb::read_async_exact] beginning exact read");
         core::future::poll_fn(move |cx| {
             let (n_bytes, _) = self.read(&mut dst[accumulator..]).into_pair();
-            debug!("[scb::read_async_complete] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            debug!("[scb::read_async_exact] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 
             if accumulator == dst.len() {
-                debug!("[scb::read_async_complete] successful read");
+                debug!("[scb::read_async_exact] successful read");
                 return core::task::Poll::Ready(accumulator);
             }
             cx.waker().wake_by_ref();

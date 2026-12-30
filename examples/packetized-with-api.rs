@@ -88,14 +88,14 @@ async fn main() {
         async move { loop {
             let wr_res = tx.write_packet_async(current.as_ref().unwrap()).await;
             match wr_res {
-                scb_packet::WriteResult::PacketTooLarge => {
+                Err(scb_packet::PacketWriteError::PacketTooLarge) => {
                     panic!("Packet is too large to fit in buffer. Handle this however you want");
                 },
-                scb_packet::WriteResult::WatchdogTimeout => {
+                Err(scb_packet::PacketWriteError::WatchdogTimeout) => {
                     println!("[w] watchdog trigger");
                     continue
                 },
-                scb_packet::WriteResult::Success(_bytes_written) => {},
+                Ok(_bytes_written) => {},
             }
             current = src_packets.next();
             if current.is_none() {
@@ -105,14 +105,14 @@ async fn main() {
         async move { loop {
             let rd_res = rx.read_packet_async(&mut receiver_packet).await;
             match rd_res {
-                scb_packet::ReadResult::ProvidedDstTooSmall => {
+                Err(scb_packet::PacketReadError::ProvidedDstTooSmall) => {
                     panic!("Destination will not fit packet. Handle this however you want");
                 },
-                scb_packet::ReadResult::WatchdogTimeout => {
+                Err(scb_packet::PacketReadError::WatchdogTimeout) => {
                     println!("[r] watchdog trigger");
                     continue
                 },
-                scb_packet::ReadResult::Success(bytes_read) => {
+                Ok(bytes_read) => {
                     // copy data from the receiver packet into the buffer
                     let new_rx_write_head = rx_write_head + bytes_read;
                     let data = receiver_packet.parts().1;
