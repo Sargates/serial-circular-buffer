@@ -1,4 +1,3 @@
-#![cfg(feature = "embedded-io-async")]
 use embedded_io_async as eioa;
 
 use crate::*;
@@ -33,5 +32,6 @@ impl<'d> eioa::Read for CircularBuffer<'d, Read> {
         Ok(out)
     }
 }
+
 
 

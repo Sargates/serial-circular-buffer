@@ -158,12 +158,6 @@ impl<'d> CircularBuffer<'d, Write> {
     ///
     /// This function cannot fail and so 
     pub fn write(&mut self, src: &[u8]) -> Result<usize, WriteError> {
-        //* From Zephyr's ICMsg spec, basic circular buffer impl
-        //* src: https://docs.zephyrproject.org/latest/services/ipc/ipc_service/backends/ipc_service_icmsg.html#bonding
-        // This is usual FIFO with a circular buffer:
-        //     The Indexes (rd_idx and wr_idx) are wrapped around when they reach the end of the data buffer.
-        //     The FIFO is empty if rd_idx == wr_idx.
-        //     The FIFO has one byte less capacity than the data buffer length.
         let rd_idx = self.header.rd_idx.load(atomic::Ordering::Acquire);
         let wr_idx = self.header.inner.0;
         // let wr_idx = self.header.wr_idx.load(atomic::Ordering::Acquire);
