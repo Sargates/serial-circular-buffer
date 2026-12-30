@@ -213,8 +213,6 @@ impl<'d> CircularBuffer<'d, Write> {
 
     /// Blocking Async Write
     /// 
-    /// * Warning: It is really easy to deadlock when using this.
-    ///
     /// When polled, will work to copy the provided slice into the circular buffer.
     /// Only returns `Ready` when the provided slice is completely written.
     ///
@@ -229,16 +227,16 @@ impl<'d> CircularBuffer<'d, Write> {
     /// When explicitly `await`'d, this future blocks until the provided buffer
     /// is completely written. This can lead to deadlocking if the receiver
     /// interface is never set to read the data concurrently.
-    pub async fn write_async_exact(&mut self, src: &[u8]) -> usize {
+    pub async fn write_exact_async(&mut self, src: &[u8]) -> usize {
         let mut accumulator = 0;
-        debug!("[scb::write_async_exact] beginning exact write");
+        debug!("[scb::write_exact_async] beginning exact write");
         core::future::poll_fn(move |cx| {
             let (n_bytes, _) = self.write(&src[accumulator..]).into_pair();
-            debug!("[scb::write_async_exact] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            debug!("[scb::write_exact_async] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 
             if accumulator == src.len() {
-                debug!("[scb::write_async_exact] successful write");
+                debug!("[scb::write_exact_async] successful write");
                 return core::task::Poll::Ready(accumulator);
             }
             cx.waker().wake_by_ref();
@@ -314,16 +312,16 @@ impl<'d> CircularBuffer<'d, Read> {
     /// When explicitly `await`'d, this future blocks until the provided buffer
     /// is completely filled with valid data. This can lead to deadlocking if
     /// the transmitter interface is never set write data concurrently.
-    pub async fn read_async_exact(&mut self, dst: &mut [u8]) -> usize {
+    pub async fn read_exact_async(&mut self, dst: &mut [u8]) -> usize {
         let mut accumulator = 0;
-        debug!("[scb::read_async_exact] beginning exact read");
+        debug!("[scb::read_exact_async] beginning exact read");
         core::future::poll_fn(move |cx| {
             let (n_bytes, _) = self.read(&mut dst[accumulator..]).into_pair();
-            debug!("[scb::read_async_exact] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
+            debug!("[scb::read_exact_async] accumulator = {}, n_bytes = {}", accumulator, n_bytes);
             accumulator += n_bytes;
 
             if accumulator == dst.len() {
-                debug!("[scb::read_async_exact] successful read");
+                debug!("[scb::read_exact_async] successful read");
                 return core::task::Poll::Ready(accumulator);
             }
             cx.waker().wake_by_ref();

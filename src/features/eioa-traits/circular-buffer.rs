@@ -13,8 +13,8 @@ impl<'d> eioa::ErrorType for CircularBuffer<'d, Read> {
 
 impl<'d> eioa::Write for CircularBuffer<'d, Write> {
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        debug!("[<scb::CircularBuffer as eio_async::Write>] Sending packet...");
-        let out = self.write_async_exact(buf).await;
+        debug!("[<scb::CircularBuffer as eio_async::Write>] Sending slice...");
+        let out = self.write_exact_async(buf).await;
         debug!("[<scb::CircularBuffer as eio_async::Write>] Send complete");
         Ok(out)
     }
@@ -26,9 +26,9 @@ impl<'d> eioa::Write for CircularBuffer<'d, Write> {
 
 impl<'d> eioa::Read for CircularBuffer<'d, Read> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        debug!("[<scb::CircularBuffer as eio_async::Read>] Sending packet...");
-        let out = self.read_async_exact(buf).await;
-        debug!("[<scb::CircularBuffer as eio_async::Read>] Send complete");
+        debug!("[<scb::CircularBuffer as eio_async::Read>] Reading into slice...");
+        let out = self.read_exact_async(buf).await;
+        debug!("[<scb::CircularBuffer as eio_async::Read>] Read complete");
         Ok(out)
     }
 }
