@@ -8,7 +8,7 @@ impl<'d> CircularBuffer<'d, Read> {
     pub async fn read_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &mut P) -> Result<usize, PacketReadError>
     where
         P: Packet<'b, HEADER_SIZE> + PacketRx<'b, HEADER_SIZE>,
-        'd: 'b,
+        'b: 'd,
     {
         const WATCHDOG_THRESH: usize = 100;
         let mut watchdog: usize = 0;
@@ -62,10 +62,10 @@ impl<'d> CircularBuffer<'d, Read> {
 // TODO: this should cover the case where the packet we're trying to write is too large for the buffer.
 //       right now it just loops and throws `WatchdogTimeout`
 impl<'d> CircularBuffer<'d, Write> {
-    pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &'b P) -> Result<usize, PacketWriteError>
+    pub async fn write_packet_async<'b, P, const HEADER_SIZE: usize>(&mut self, packet: &P) -> Result<usize, PacketWriteError>
     where
         P: Packet<'b, HEADER_SIZE> + PacketTx<'b, HEADER_SIZE>,
-        'd :'b
+        'b :'d
     {
         const WATCHDOG_THRESH: usize = 100;
         let mut watchdog: usize = 0;
